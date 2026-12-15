@@ -55,6 +55,14 @@ Kiểm tra công cụ, thư viện và giải mã frame đầu của hai video t
 uv run python -m src.smoke --config configs/smoke.yaml
 ```
 
+Giải mã toàn bộ mẫu trong inventory, ghi Manifest frame (`outputs/frames.csv`) và stream metadata (`outputs/streams.json`):
+
+```
+uv run python -m src.frames build
+```
+
+Dùng `--inventory` để chọn inventory khác và `--output-dir` để chọn thư mục ghi kết quả. Lệnh dừng với exit 1 ở mẫu lỗi đầu tiên và không ghi kết quả. `timestamp_s` là thời điểm trình chiếu, không phải thời điểm ghi của camera.
+
 Chạy test (không cần dữ liệu Ego-Exo4D):
 
 ```

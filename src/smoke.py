@@ -56,14 +56,10 @@ def load_videos(config_path):
     return videos
 
 
-def check_video(video):
-    """Print the properties of a readable video, or raise ValueError."""
-    if not Path(video).is_file():
-        raise ValueError(f"Video not found: {video}")
-
+def probe_video(video, entries):
+    """Return FFprobe's first video stream and format, or raise ValueError."""
     command = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "json"]
-    command += ["-show_entries", "stream=codec_name,width,height,avg_frame_rate"]
-    command += ["-show_entries", "format=duration", "-i", video]
+    command += ["-show_entries", entries, "-i", video]
     result = subprocess.run(
         command, capture_output=True, encoding="utf-8", errors="replace"
     )
@@ -73,12 +69,22 @@ def check_video(video):
     probe = json.loads(result.stdout)
     if not probe["streams"]:
         raise ValueError(f"No video stream in {video}")
-    stream = probe["streams"][0]
+    return probe["streams"][0], probe["format"]
+
+
+def check_video(video):
+    """Print the properties of a readable video, or raise ValueError."""
+    if not Path(video).is_file():
+        raise ValueError(f"Video not found: {video}")
+
+    stream, container = probe_video(
+        video, "stream=codec_name,width,height,avg_frame_rate:format=duration"
+    )
     probed_size = f"{stream['width']}x{stream['height']}"
 
     try:
-        with av.open(video) as container:
-            frame = next(container.decode(video=0), None)
+        with av.open(video) as media:
+            frame = next(media.decode(video=0), None)
     except av.FFmpegError as error:
         raise ValueError(f"PyAV cannot decode {video}: {error.strerror}")
     if frame is None:
@@ -94,7 +100,7 @@ def check_video(video):
     print(
         f"{video}: {stream.get('codec_name', 'unknown')}, {probed_size}, "
         f"{stream['avg_frame_rate']} fps, "
-        f"{probe['format'].get('duration', 'unknown')} s, first frame OK"
+        f"{container.get('duration', 'unknown')} s, first frame OK"
     )
 
 

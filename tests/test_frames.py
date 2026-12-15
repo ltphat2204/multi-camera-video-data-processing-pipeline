@@ -1,0 +1,213 @@
+import csv
+import hashlib
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).parents[1]
+
+
+def run_build(tmp_path, env=None):
+    return subprocess.run(
+        [sys.executable, "-m", "src.frames", "build"]
+        + ["--inventory", str(tmp_path / "inventory.csv")]
+        + ["--output-dir", str(tmp_path / "results")],  # does not exist yet
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+
+
+def make_video(path, *options):
+    """Encode one second of 10 fps H.264 with B-frames and a 1/1000 time base."""
+    command = ["ffmpeg", "-v", "error", "-f", "lavfi"]
+    command += ["-i", "testsrc=duration=1:size=320x240:rate=10", *options]
+    command += ["-c:v", "libx264", "-pix_fmt", "yuv420p", "-bf", "2"]
+    command += ["-video_track_timescale", "1000"] if path.suffix == ".mp4" else []
+    subprocess.run([*command, str(path)], check=True)
+    return path
+
+
+def write_inventory(tmp_path, **videos):
+    """List each video as one camera of take_a, with its current checksum."""
+    lines = ["take_id,camera_id,uri,sha256"]
+    for camera, video in videos.items():
+        sha256 = hashlib.sha256(video.read_bytes()).hexdigest()
+        lines.append(f"take_a,{camera},{video.as_posix()},{sha256}")
+    (tmp_path / "inventory.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def read_frames(tmp_path):
+    with (tmp_path / "results/frames.csv").open(encoding="utf-8", newline="") as file:
+        return list(csv.DictReader(file))
+
+
+def test_frames_are_listed_in_presentation_order(tmp_path):
+    cam01 = make_video(tmp_path / "cam01.mp4")
+    cam02 = make_video(tmp_path / "cam02.mp4", "-frames:v", "3")
+    write_inventory(tmp_path, cam01=cam01, cam02=cam02)
+
+    result = run_build(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    rows = read_frames(tmp_path)
+    assert list(rows[0].values()) == [
+        "take_a", "cam01", cam01.as_posix(), "0", "0", "0", "1/1000", "0.0"
+    ]  # fmt: skip
+    assert list(rows[0]) == [
+        "take_id", "camera_id", "uri", "stream_id",
+        "frame_index", "pts", "time_base", "timestamp_s",
+    ]  # fmt: skip
+    assert [(row["camera_id"], row["frame_index"], row["pts"]) for row in rows] == [
+        *(("cam01", str(index), str(index * 100)) for index in range(10)),
+        ("cam02", "0", "0"),
+        ("cam02", "1", "100"),
+        ("cam02", "2", "200"),
+    ]
+    assert {row["time_base"] for row in rows} == {"1/1000"}
+
+
+def test_stream_metadata_describes_the_decoded_stream(tmp_path):
+    # The audio comes first, so the video is stream 1
+    audio = ["-f", "lavfi", "-i", "sine=duration=1", "-map", "1:a", "-map", "0:v"]
+    cam01 = make_video(tmp_path / "cam01.mp4", *audio)
+    cam02 = make_video(tmp_path / "cam02.mp4")
+    write_inventory(tmp_path, cam01=cam01, cam02=cam02)
+
+    result = run_build(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    streams = json.loads((tmp_path / "results/streams.json").read_bytes())
+    assert streams[0] == {
+        "take_id": "take_a",
+        "camera_id": "cam01",
+        "stream_id": 1,
+        "container": "mov,mp4,m4a,3gp,3g2,mj2",
+        "codec": "h264",
+        "profile": "High",
+        "pixel_format": "yuv420p",
+        "width": 320,
+        "height": 240,
+        "avg_frame_rate": "10/1",
+        "r_frame_rate": "10/1",
+        "time_base": "1/1000",
+        "start_pts": 0,
+        "duration_s": 1.0,
+        "declared_frames": 10,
+        "has_b_frames": True,
+    }
+    assert [(entry["camera_id"], entry["stream_id"]) for entry in streams] == [
+        ("cam01", 1),
+        ("cam02", 0),
+    ]
+    assert {(row["camera_id"], row["stream_id"]) for row in read_frames(tmp_path)} == {
+        ("cam01", "1"),
+        ("cam02", "0"),
+    }
+
+
+def timestamps(tmp_path):
+    return [float(row["timestamp_s"]) for row in read_frames(tmp_path)]
+
+
+def test_variable_frame_rate_keeps_its_gap(tmp_path):
+    gap = ["-vf", "select='not(between(n,3,6))'", "-fps_mode", "passthrough"]
+    write_inventory(tmp_path, cam01=make_video(tmp_path / "cam01.mp4", *gap))
+
+    result = run_build(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert timestamps(tmp_path) == [0.0, 0.1, 0.2, 0.7, 0.8, 0.9]
+
+
+def test_stream_start_offset_is_kept(tmp_path):
+    late = ["-output_ts_offset", "1.5", "-frames:v", "3"]
+    write_inventory(tmp_path, cam01=make_video(tmp_path / "cam01.mp4", *late))
+
+    result = run_build(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert timestamps(tmp_path) == [1.5, 1.6, 1.7]
+    [stream] = json.loads((tmp_path / "results/streams.json").read_bytes())
+    assert stream["start_pts"] == 1500
+
+
+def missing_file(tmp_path):
+    video = make_video(tmp_path / "bad.mp4")
+    write_inventory(tmp_path, good=make_video(tmp_path / "good.mp4"), bad=video)
+    video.unlink()
+
+
+# Long, and with the index in front: damage near the end leaves the first frame intact
+LONG = ["-f", "lavfi", "-i", "testsrc=duration=6:size=320x240:rate=10", "-map", "1:v"]
+LONG += ["-movflags", "+faststart"]
+
+
+def truncated_file(tmp_path):
+    video = make_video(tmp_path / "bad.mp4", *LONG)
+    video.write_bytes(video.read_bytes()[: video.stat().st_size * 3 // 4])
+    write_inventory(tmp_path, good=make_video(tmp_path / "good.mp4"), bad=video)
+
+
+def no_pts(tmp_path):
+    video = make_video(tmp_path / "bad.h264")
+    write_inventory(tmp_path, good=make_video(tmp_path / "good.mp4"), bad=video)
+
+
+def overwritten_data(tmp_path):
+    video = make_video(tmp_path / "bad.mp4", *LONG)
+    data = bytearray(video.read_bytes())
+    middle = len(data) * 2 // 3
+    data[middle : middle + 2000] = b"\xff" * 2000
+    video.write_bytes(data)
+    write_inventory(tmp_path, good=make_video(tmp_path / "good.mp4"), bad=video)
+
+
+# Which of the two shows up can depend on the number of decoder threads
+DECODING = ("decode_error", "frame_count_mismatch")
+
+
+@pytest.mark.parametrize(
+    ("make_samples", "reason"),
+    [
+        (missing_file, "missing_file"),
+        (truncated_file, DECODING),
+        (overwritten_data, DECODING),
+        (no_pts, "missing_pts"),
+    ],
+)
+def test_bad_sample_stops_the_build(tmp_path, make_samples, reason):
+    make_samples(tmp_path)
+
+    result = run_build(tmp_path)
+
+    assert result.returncode == 1
+    [error] = result.stderr.splitlines()
+    assert error.startswith("take_a/bad: ")
+    assert error.removeprefix("take_a/bad: ").startswith(reason)
+    assert list((tmp_path / "results").iterdir()) == []
+
+
+def test_malformed_inventory_stops_the_build(tmp_path):
+    (tmp_path / "inventory.csv").write_text("take_id,camera_id,uri\nt,c,a\n")
+
+    result = run_build(tmp_path)
+
+    assert result.returncode == 1
+    [error] = result.stderr.splitlines()
+    assert "columns" in error
+
+
+def test_missing_tools_stop_the_build(tmp_path):
+    write_inventory(tmp_path, cam01=make_video(tmp_path / "cam01.mp4"))
+
+    result = run_build(tmp_path, env={**os.environ, "PATH": str(tmp_path)})
+
+    assert result.returncode == 1
+    [error] = result.stderr.splitlines()
+    assert "Missing ffmpeg, ffprobe" in error
