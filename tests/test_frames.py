@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import cv2
+import numpy as np
 import pytest
 
 ROOT = Path(__file__).parents[1]
@@ -203,6 +205,9 @@ def test_bad_sample_is_reported_and_the_build_goes_on(
     tmp_path, make_samples, reasons, fewest, most
 ):
     make_samples(tmp_path)
+    sheets = tmp_path / "results/contact_sheets"
+    sheets.mkdir(parents=True)
+    (sheets / "take_a_bad.jpg").write_bytes(b"from an earlier run")
 
     result = run_build(tmp_path)
 
@@ -228,6 +233,11 @@ def test_bad_sample_is_reported_and_the_build_goes_on(
     assert [stream["camera_id"] for stream in streams] == (["bad"] if most else []) + [
         "good"
     ]
+    # A sheet from an earlier run does not outlive the frames it showed
+    names = ["take_a_bad.jpg"] * bool(most) + ["take_a_good.jpg"]
+    assert sorted(path.name for path in sheets.iterdir()) == names
+    for name in names:
+        assert (sheets / name).read_bytes().startswith(b"\xff\xd8")
 
 
 def test_frames_without_pts_have_empty_times(tmp_path):
@@ -239,6 +249,59 @@ def test_frames_without_pts_have_empty_times(tmp_path):
     assert [(row["frame_index"], row["pts"], row["timestamp_s"]) for row in rows] == [
         (str(index), "", "") for index in range(10)
     ]
+
+
+# Frame n is plain grey with luma 60 + 4n, so a picture tells which frame it shows
+GREY = ["-f", "lavfi", "-i", "color=black:duration=4:size=320x240:rate=10"]
+GREY += ["-map", "1:v", "-vf"]
+GREY_FILTER = "geq=lum='60+4*N':cb=128:cr=128"
+
+
+def frames_on_sheet(tmp_path, camera):
+    """Return the GREY frame number of each picture on a sheet, in reading order."""
+    data = (tmp_path / f"results/contact_sheets/take_a_{camera}.jpg").read_bytes()
+    assert data.startswith(b"\xff\xd8")  # JPEG
+    image = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_GRAYSCALE)
+    _, _, boxes, _ = cv2.connectedComponentsWithStats((image > 30).astype(np.uint8))
+    pictures = [box for box in boxes[1:] if box[4] > 10_000]  # not the label text
+    return [
+        round((int(image[y + h // 2, x + w // 2]) * 219 / 255 + 16 - 60) / 4)
+        for x, y, w, h, _ in sorted(pictures, key=lambda box: (box[1], box[0]))
+    ]
+
+
+def test_contact_sheet_shows_one_frame_per_second_of_presentation_time(tmp_path):
+    # Starts at 1.5 s and has no frame between 2.6 s and 4.3 s
+    gap = [f"{GREY_FILTER},select='not(between(n,12,27))'", "-fps_mode", "passthrough"]
+    video = make_video(
+        tmp_path / "cam01.mp4", *GREY, *gap, "-output_ts_offset", "1.5"
+    )
+    write_inventory(tmp_path, cám01=video)  # cv2.imwrite cannot write such a name
+
+    result = run_build(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert frames_on_sheet(tmp_path, "cám01") == [0, 10, 28, 30]
+
+
+def test_contact_sheet_without_pts_shows_only_the_first_frame(tmp_path):
+    video = make_video(tmp_path / "cam01.h264", *GREY, GREY_FILTER)
+    write_inventory(tmp_path, cam01=video)
+
+    run_build(tmp_path)
+
+    assert frames_on_sheet(tmp_path, "cam01") == [0]
+
+
+def test_unwritable_contact_sheet_is_reported(tmp_path):
+    write_inventory(tmp_path, cam01=make_video(tmp_path / "cam01.mp4"))
+    (tmp_path / "results/contact_sheets/take_a_cam01.jpg").mkdir(parents=True)
+
+    result = run_build(tmp_path)
+
+    assert result.returncode == 1
+    [error] = result.stderr.splitlines()
+    assert error.startswith("Cannot write ") and "take_a_cam01.jpg" in error
 
 
 def test_good_samples_give_an_empty_report(tmp_path):
