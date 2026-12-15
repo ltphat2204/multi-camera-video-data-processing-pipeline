@@ -2,6 +2,7 @@ import csv
 import gzip
 import hashlib
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -12,10 +13,11 @@ ROOT = Path(__file__).parents[1]
 TAKES = {"take_a": ["cam01", "cam02", "cam03"], "take_b": ["cam01", "cam02"]}
 
 
-def run_inventory(*args):
+def run_inventory(*args, env=None):
     return subprocess.run(
         [sys.executable, "-m", "src.inventory", *map(str, args)],
         cwd=ROOT,
+        env=env,
         capture_output=True,
         text=True,
     )
@@ -69,7 +71,7 @@ def build(subset):
 
 
 def check(subset, inventory):
-    report = subset / "report.json"
+    report = subset / "reports/report.json"  # the directory does not exist yet
     result = run_inventory("check", "--inventory", inventory, "--output", report)
     return result, json.loads(report.read_bytes()) if report.exists() else None
 
@@ -137,7 +139,7 @@ def add_second_stream(subset):
     path.write_text(json.dumps(takes), encoding="utf-8")
 
 
-def remove_from_manifest(subset):
+def remove_from_source_manifest(subset):
     with gzip.open(subset / "source/.lab22/manifest.csv.gz", "wt") as file:
         file.write("# vizo-manifest format=3\npath,md5\n")
 
@@ -150,6 +152,10 @@ def empty_config(subset):
     (subset / "subset.yaml").write_text("")
 
 
+def nest_cameras_in_config(subset):
+    (subset / "subset.yaml").write_text("source: s\ntakes: {take_a: [[cam01]]}\n")
+
+
 @pytest.mark.parametrize(
     ("damage", "expected"),
     [
@@ -159,9 +165,10 @@ def empty_config(subset):
         (select_unknown_take, ["take_z"]),
         (select_camera_twice, ["take_a/cam01"]),
         (add_second_stream, ["take_a/cam02", "2 streams"]),
-        (remove_from_manifest, ["take_a/cam01", "manifest"]),
+        (remove_from_source_manifest, ["take_a/cam01", "manifest"]),
         (remove_source_metadata, ["takes.json"]),
         (empty_config, ["subset.yaml"]),
+        (nest_cameras_in_config, ["subset.yaml"]),
     ],
 )
 def test_build_refuses_unverified_subset(subset, damage, expected):
@@ -240,6 +247,7 @@ def test_take_with_one_listed_camera_fails(subset):
         ("take_id,camera_id,uri,sha256\n", "no samples"),
         ("take_id,camera_id,uri\nt,c,a\n", "columns"),
         ("take_id,camera_id,uri,sha256\nt,c\n", "line 2"),
+        ("", "columns"),
         (None, "inventory.csv"),
     ],
 )
@@ -254,3 +262,25 @@ def test_malformed_inventory_stops_without_report(tmp_path, content, expected):
     assert report is None
     [error] = result.stderr.splitlines()
     assert expected in error
+
+
+def test_broken_tools_are_not_reported_as_bad_samples(tmp_path):
+    inventory, report = tmp_path / "inventory.csv", tmp_path / "report.json"
+    inventory.write_text("take_id,camera_id,uri,sha256\nt,c,a,1\n", encoding="utf-8")
+    for tool in ("ffmpeg", "ffprobe", "ffmpeg.exe", "ffprobe.exe"):
+        (tmp_path / tool).write_bytes(b"junk")
+        (tmp_path / tool).chmod(0o755)
+
+    result = run_inventory(
+        "check",
+        "--inventory",
+        inventory,
+        "--output",
+        report,
+        env={**os.environ, "PATH": str(tmp_path)},
+    )
+
+    assert result.returncode == 1
+    assert not report.exists()
+    [error] = result.stderr.splitlines()
+    assert "Cannot run ffmpeg" in error

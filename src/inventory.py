@@ -25,7 +25,12 @@ def load_subset(config_path):
         and source
         and isinstance(takes, dict)
         and takes
-        and all(isinstance(cameras, list) and cameras for cameras in takes.values())
+        and all(
+            isinstance(cameras, list)
+            and cameras
+            and all(isinstance(camera, str) for camera in cameras)
+            for cameras in takes.values()
+        )
     ):
         sys.exit(
             f"Invalid config {config_path}: needs a 'source' directory and "
@@ -53,13 +58,13 @@ def build(config_path, output):
 
     rows = []
     for take_id, cameras in selection.items():
+        take = takes.get(take_id)
+        if take is None:
+            sys.exit(f"Take {take_id} is not in the source metadata")
         for camera_id in cameras:
             sample = f"{take_id}/{camera_id}"
             if cameras.count(camera_id) > 1:
                 sys.exit(f"{sample} is selected more than once")
-            take = takes.get(take_id)
-            if take is None:
-                sys.exit(f"Take {take_id} is not in the source metadata")
             streams = take["frame_aligned_videos"].get(camera_id)
             if not streams:
                 sys.exit(f"{sample} is not in the source metadata")
@@ -91,10 +96,10 @@ def load_inventory(path):
         # utf-8-sig: Excel and PowerShell put a byte order mark in CSV files
         with open(path, encoding="utf-8-sig", newline="") as file:
             reader = csv.DictReader(file)
-            rows = list(reader)
+            columns, rows = reader.fieldnames, list(reader)
     except (OSError, ValueError, csv.Error) as error:
         sys.exit(f"Cannot read inventory {path}: {error}")
-    if reader.fieldnames != COLUMNS:
+    if columns != COLUMNS:
         sys.exit(f"Invalid inventory {path}: columns must be {','.join(COLUMNS)}")
     if not rows:
         sys.exit(f"Invalid inventory {path}: no samples")
@@ -176,6 +181,15 @@ def main():
     args = parser.parse_args()
     # Windows pipes may use a code page that cannot encode every video path
     sys.stdout.reconfigure(errors="backslashreplace")
+
+    # Before the checks, so that a bad path cannot lose their result
+    output = Path(args.output)
+    try:
+        output.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as error:
+        sys.exit(f"Cannot create {output.parent}: {error.strerror}")
+    if output.is_dir():
+        sys.exit(f"Output path is a directory: {output}")
 
     if args.command == "build":
         build(args.config, args.output)

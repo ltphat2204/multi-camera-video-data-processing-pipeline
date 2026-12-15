@@ -12,12 +12,24 @@ import yaml
 
 
 def require_tools():
-    missing = [tool for tool in ("ffmpeg", "ffprobe") if shutil.which(tool) is None]
+    """Print the FFmpeg and FFprobe versions, or exit if either cannot run."""
+    tools = ["ffmpeg", "ffprobe"]
+    missing = [tool for tool in tools if shutil.which(tool) is None]
     if missing:
         sys.exit(
             f"Missing {', '.join(missing)}. "
             "Install FFmpeg 8.1 and add its bin directory to PATH."
         )
+
+    for tool in tools:
+        try:
+            output = subprocess.run(
+                [tool, "-version"], capture_output=True, text=True, check=True
+            ).stdout
+        except (OSError, subprocess.CalledProcessError) as error:
+            sys.exit(f"Cannot run {tool}: {error}")
+        # First line: "<tool> version <version> Copyright ..."
+        print(f"{tool}: {output.split()[2]}")
 
 
 def load_config(config_path):
@@ -94,15 +106,6 @@ def main():
     sys.stdout.reconfigure(errors="backslashreplace")
 
     require_tools()
-    for tool in ("ffmpeg", "ffprobe"):
-        try:
-            output = subprocess.run(
-                [tool, "-version"], capture_output=True, text=True, check=True
-            ).stdout
-        except (OSError, subprocess.CalledProcessError) as error:
-            sys.exit(f"Cannot run {tool}: {error}")
-        # First line: "<tool> version <version> Copyright ..."
-        print(f"{tool}: {output.split()[2]}")
     print(f"PyAV: {av.__version__} (bundled FFmpeg {av.ffmpeg_version_info})")
     print(f"OpenCV: {cv2.__version__}")
     print(f"PyArrow: {pyarrow.__version__}")
