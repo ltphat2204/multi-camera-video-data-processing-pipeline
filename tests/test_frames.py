@@ -139,8 +139,20 @@ def test_stream_start_offset_is_kept(tmp_path):
 
 def missing_file(tmp_path):
     video = make_video(tmp_path / "bad.mp4")
-    write_inventory(tmp_path, good=make_video(tmp_path / "good.mp4"), bad=video)
+    write_inventory(tmp_path, bad=video, good=make_video(tmp_path / "good.mp4"))
     video.unlink()
+
+
+def changed_file(tmp_path):
+    video = make_video(tmp_path / "bad.mp4")
+    write_inventory(tmp_path, bad=video, good=make_video(tmp_path / "good.mp4"))
+    video.write_bytes(video.read_bytes() + b"x")
+
+
+def not_a_video(tmp_path):
+    video = tmp_path / "bad.mp4"
+    video.write_text("not a video")
+    write_inventory(tmp_path, bad=video, good=make_video(tmp_path / "good.mp4"))
 
 
 # Long, and with the index in front: damage near the end leaves the first frame intact
@@ -151,12 +163,12 @@ LONG += ["-movflags", "+faststart"]
 def truncated_file(tmp_path):
     video = make_video(tmp_path / "bad.mp4", *LONG)
     video.write_bytes(video.read_bytes()[: video.stat().st_size * 3 // 4])
-    write_inventory(tmp_path, good=make_video(tmp_path / "good.mp4"), bad=video)
+    write_inventory(tmp_path, bad=video, good=make_video(tmp_path / "good.mp4"))
 
 
 def no_pts(tmp_path):
     video = make_video(tmp_path / "bad.h264")
-    write_inventory(tmp_path, good=make_video(tmp_path / "good.mp4"), bad=video)
+    write_inventory(tmp_path, bad=video, good=make_video(tmp_path / "good.mp4"))
 
 
 def overwritten_data(tmp_path):
@@ -165,7 +177,7 @@ def overwritten_data(tmp_path):
     middle = len(data) * 2 // 3
     data[middle : middle + 2000] = b"\xff" * 2000
     video.write_bytes(data)
-    write_inventory(tmp_path, good=make_video(tmp_path / "good.mp4"), bad=video)
+    write_inventory(tmp_path, bad=video, good=make_video(tmp_path / "good.mp4"))
 
 
 # Which of the two shows up can depend on the number of decoder threads
@@ -173,24 +185,66 @@ DECODING = ("decode_error", "frame_count_mismatch")
 
 
 @pytest.mark.parametrize(
-    ("make_samples", "reason"),
+    ("make_samples", "reasons", "fewest", "most"),
     [
-        (missing_file, "missing_file"),
-        (truncated_file, DECODING),
-        (overwritten_data, DECODING),
-        (no_pts, "missing_pts"),
+        (missing_file, ["missing_file"], 0, 0),
+        (changed_file, ["checksum_mismatch"], 0, 0),
+        (not_a_video, ["unreadable"], 0, 0),
+        (truncated_file, DECODING, 1, 59),
+        (overwritten_data, DECODING, 1, 59),
+        (no_pts, ["missing_pts"], 10, 10),
     ],
 )
-def test_bad_sample_stops_the_build(tmp_path, make_samples, reason):
+def test_bad_sample_is_reported_and_the_build_goes_on(
+    tmp_path, make_samples, reasons, fewest, most
+):
     make_samples(tmp_path)
 
     result = run_build(tmp_path)
 
     assert result.returncode == 1
-    [error] = result.stderr.splitlines()
-    assert error.startswith("take_a/bad: ")
-    assert error.removeprefix("take_a/bad: ").startswith(reason)
-    assert list((tmp_path / "results").iterdir()) == []
+    assert result.stderr == ""
+    report = json.loads((tmp_path / "results/frames_report.json").read_bytes())
+    [error] = report.pop("errors")
+    assert report == {"valid": 1, "invalid": 1}
+    assert list(error) == ["take_id", "camera_id", "reason", "detail", "decoded_frames"]
+    assert (error["take_id"], error["camera_id"]) == ("take_a", "bad")
+    assert error["reason"] in reasons
+    assert "bad." in error["detail"]
+    assert fewest <= error["decoded_frames"] <= most
+
+    rows = read_frames(tmp_path)
+    good = [row["pts"] for row in rows if row["camera_id"] == "good"]
+    assert good == [str(index * 100) for index in range(10)]
+    bad = [row["frame_index"] for row in rows if row["camera_id"] == "bad"]
+    assert bad == [str(index) for index in range(error["decoded_frames"])]
+
+    # A sample that was never decoded has no stream metadata
+    streams = json.loads((tmp_path / "results/streams.json").read_bytes())
+    assert [stream["camera_id"] for stream in streams] == (["bad"] if most else []) + [
+        "good"
+    ]
+
+
+def test_frames_without_pts_have_empty_times(tmp_path):
+    no_pts(tmp_path)
+
+    run_build(tmp_path)
+
+    rows = [row for row in read_frames(tmp_path) if row["camera_id"] == "bad"]
+    assert [(row["frame_index"], row["pts"], row["timestamp_s"]) for row in rows] == [
+        (str(index), "", "") for index in range(10)
+    ]
+
+
+def test_good_samples_give_an_empty_report(tmp_path):
+    write_inventory(tmp_path, cam01=make_video(tmp_path / "cam01.mp4"))
+
+    result = run_build(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    report = json.loads((tmp_path / "results/frames_report.json").read_bytes())
+    assert report == {"valid": 1, "invalid": 0, "errors": []}
 
 
 def test_malformed_inventory_stops_the_build(tmp_path):

@@ -16,61 +16,91 @@ COLUMNS += ["frame_index", "pts", "time_base", "timestamp_s"]
 
 
 def read_sample(row):
-    """Return a sample's stream metadata and manifest rows, or exit if it is bad."""
+    """Return a sample's stream metadata, manifest rows and first (reason, detail).
+
+    Metadata is None if the sample could not be probed; the error is None if it is good.
+    """
     uri = row["uri"]
-    sample = f"{row['take_id']}/{row['camera_id']}"
     error = find_error(row)
     if error:
-        sys.exit(f"{sample}: {': '.join(error)}")
-
-    frames = []
+        return None, [], error
     try:
         stream = inspect_video(uri)
+    except ValueError as error:
+        return None, [], ("unreadable", str(error))
+
+    frames, missing_pts, error = [], 0, None
+    try:
         for index, frame in enumerate(decode_frames(uri)):
-            if frame.pts is None:
-                sys.exit(f"{sample}: missing_pts: frame {index} of {uri}")
             base = frame.time_base
             time_base = f"{base.numerator}/{base.denominator}"
-            timestamp_s = float(frame.pts * base)
+            if frame.pts is None:
+                missing_pts += 1
+            timestamp_s = None if frame.pts is None else float(frame.pts * base)
             frames.append(
                 [row["take_id"], row["camera_id"], uri, stream["stream_id"]]
                 + [index, frame.pts, time_base, timestamp_s]
             )
-    except av.FFmpegError as error:  # first: some of them are also ValueError
-        sys.exit(
-            f"{sample}: decode_error: {uri} after {len(frames)} frames: {error.strerror}"
-        )
-    except ValueError as error:
-        sys.exit(f"{sample}: unreadable: {error}")
-    # With threads, the decoder can stop early on a truncated file without an error
+    except av.FFmpegError as exception:
+        detail = f"PyAV cannot decode {uri}: {exception.strerror}"
+        error = "decode_error", detail
+
     declared = stream["declared_frames"]
-    if declared is not None and declared != len(frames):
-        sys.exit(
-            f"{sample}: frame_count_mismatch: decoded {len(frames)} of "
-            f"{declared} declared frames in {uri}"
-        )
-    return {"take_id": row["take_id"], "camera_id": row["camera_id"], **stream}, frames
+    # With threads, the decoder can stop early on a truncated file without an error
+    if not error and declared and declared != len(frames):
+        detail = f"Decoded {len(frames)} of {declared} declared frames in {uri}"
+        error = "frame_count_mismatch", detail
+    if not error and missing_pts:
+        detail = f"{missing_pts} of {len(frames)} frames have no PTS in {uri}"
+        error = "missing_pts", detail
+    stream = {"take_id": row["take_id"], "camera_id": row["camera_id"], **stream}
+    return stream, frames, error
 
 
 def build(inventory, output_dir):
     require_tools()
-    streams, frames = [], []
-    for row in load_inventory(inventory):
-        stream, sample_frames = read_sample(row)
-        streams.append(stream)
+    rows = load_inventory(inventory)
+    streams, frames, errors = [], [], []
+    for row in rows:
+        stream, sample_frames, error = read_sample(row)
+        if stream:
+            streams.append(stream)
         frames += sample_frames
+        if error:
+            reason, detail = error
+            print(f"{row['take_id']}/{row['camera_id']}: {reason}: {detail}")
+            errors.append(
+                {
+                    "take_id": row["take_id"],
+                    "camera_id": row["camera_id"],
+                    "reason": reason,
+                    "detail": detail,
+                    "decoded_frames": len(sample_frames),
+                }
+            )
 
-    manifest, metadata = output_dir / "frames.csv", output_dir / "streams.json"
+    valid = len(rows) - len(errors)
+    manifest = output_dir / "frames.csv"
+    metadata = output_dir / "streams.json"
+    report = output_dir / "frames_report.json"
     try:
         with open(manifest, "w", encoding="utf-8", newline="") as file:
             csv.writer(file, lineterminator="\n").writerows([COLUMNS, *frames])
-        metadata.write_text(
-            json.dumps(streams, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
-        )
+        for path, content in (
+            (metadata, streams),
+            (report, {"valid": valid, "invalid": len(errors), "errors": errors}),
+        ):
+            path.write_text(
+                json.dumps(content, indent=2, ensure_ascii=False) + "\n",
+                encoding="utf-8",
+            )
     except OSError as error:
         sys.exit(f"Cannot write {error.filename}: {error.strerror}")
     print(f"{manifest}: {len(frames)} frames")
     print(f"{metadata}: {len(streams)} samples")
+    print(f"{report}: {valid} valid, {len(errors)} invalid")
+    if errors:
+        sys.exit(1)
 
 
 def main():
