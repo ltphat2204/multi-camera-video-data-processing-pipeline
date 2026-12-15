@@ -15,7 +15,7 @@ Dựng lại được môi trường và chạy thử trước khi tải dữ li
 
 1. Khởi tạo Git với `src/`, `tests/`, `configs/` và `outputs/`. Loại dữ liệu, weights, secrets và output khỏi Git bằng `.gitignore`.
 2. Tạo môi trường Python riêng, cài FFmpeg, FFprobe, PyAV, OpenCV và PyArrow. Ghi phiên bản Python, khóa dependency và tạo `configs/smoke.yaml` dùng đường dẫn tương đối.
-3. Viết lệnh `python -m src.smoke --config configs/smoke.yaml`. Tạo video thử 2 giây bằng FFmpeg. Dùng FFprobe đọc thông số và PyAV giải mã frame đầu.
+3. Viết lệnh `python -m src.smoke --config configs/smoke.yaml`. Dùng FFprobe đọc thông số và PyAV giải mã frame đầu. Bộ test tự tạo video thử 2 giây bằng FFmpeg; lệnh smoke không tạo video.
 
 ## Kết quả mong đợi
 

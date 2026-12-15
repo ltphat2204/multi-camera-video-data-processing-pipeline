@@ -42,16 +42,18 @@ Nguồn chính là một tập con nhỏ của [Ego-Exo4D](https://docs.ego-exo4
 Yêu cầu: [uv](https://docs.astral.sh/uv/) và [FFmpeg](https://ffmpeg.org/download.html) 8.1, có `ffmpeg` và `ffprobe` trong PATH.
 
 ```
-uv sync
+uv sync --locked
 ```
 
-Kiểm tra công cụ và thư viện:
+Đặt hai video `cam01.mp4` và `cam03.mp4` của take `cmu_bike02_4` vào `data/raw/egoexo4d/takes/cmu_bike02_4/frame_aligned_videos/`. Danh sách video nằm trong [`configs/smoke.yaml`](configs/smoke.yaml), đường dẫn tính từ gốc repo.
+
+Kiểm tra công cụ, thư viện và giải mã frame đầu của từng video:
 
 ```
-uv run python -m src.smoke
+uv run python -m src.smoke --config configs/smoke.yaml
 ```
 
-Chạy test:
+Chạy test (không cần dữ liệu Ego-Exo4D):
 
 ```
 uv run pytest
