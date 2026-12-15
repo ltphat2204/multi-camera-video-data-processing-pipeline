@@ -2,6 +2,9 @@
 
 [Spec](../spec.md)
 
+> **Đang chờ phản hồi từ Lab22** (đã gửi câu hỏi ngày 2026-12-16): có được tạo bản sao cục bộ của video Ego-Exo4D rồi chèn lỗi để kiểm thử không.
+> Chưa có xác nhận thì bước 5 chỉ dùng video tự quay hoặc tự tạo. Các bước khác không phụ thuộc câu trả lời này.
+
 ## Mục tiêu
 
 Chuẩn hóa các luồng camera thành tập quan sát có quan hệ thời gian rõ ràng và phát hiện dữ liệu thiếu.
