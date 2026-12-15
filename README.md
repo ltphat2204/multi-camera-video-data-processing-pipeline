@@ -37,6 +37,26 @@ Python · FFmpeg/FFprobe · PyAV · OpenCV · PyArrow/Parquet
 
 Nguồn chính là một tập con nhỏ của [Ego-Exo4D](https://docs.ego-exo4d-data.org/overview/). Repo không chứa dữ liệu và không công bố video hạn chế quyền.
 
+## Cài đặt
+
+Yêu cầu: [uv](https://docs.astral.sh/uv/) và [FFmpeg](https://ffmpeg.org/download.html) 8.1, có `ffmpeg` và `ffprobe` trong PATH.
+
+```
+uv sync
+```
+
+Kiểm tra công cụ và thư viện:
+
+```
+uv run python -m src.smoke
+```
+
+Chạy test:
+
+```
+uv run pytest
+```
+
 ## Lộ trình
 
 - [ ] [M00A: Project Setup](docs/milestone/M00A-project-setup.md)

@@ -1,0 +1,15 @@
+[project]
+name = "multi-camera-video-data-processing-pipeline"
+version = "0.1.0"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "av>=19.1.0",
+    "opencv-python-headless>=5.1.0.95",
+    "pyarrow>=26.0.1",
+    "pyyaml>=6.0.5",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
