@@ -45,9 +45,9 @@ Yêu cầu: [uv](https://docs.astral.sh/uv/) và [FFmpeg](https://ffmpeg.org/dow
 uv sync --locked
 ```
 
-Đặt hai video `cam01.mp4` và `cam03.mp4` của take `cmu_bike02_4` vào `data/raw/egoexo4d/takes/cmu_bike02_4/frame_aligned_videos/`. Danh sách video nằm trong [`configs/smoke.yaml`](configs/smoke.yaml), đường dẫn tính từ gốc repo.
+Tải dữ liệu, lập inventory và kiểm tra đầu vào theo [`data/README.md`](data/README.md).
 
-Kiểm tra công cụ, thư viện và giải mã frame đầu của từng video:
+Kiểm tra công cụ, thư viện và giải mã frame đầu của hai video trong [`configs/smoke.yaml`](configs/smoke.yaml):
 
 ```
 uv run python -m src.smoke --config configs/smoke.yaml
@@ -62,7 +62,7 @@ uv run pytest
 ## Lộ trình
 
 - [x] [M00A: Project Setup](docs/milestone/M00A-project-setup.md)
-- [ ] [M00B: Dataset Setup](docs/milestone/M00B-dataset-setup.md)
+- [x] [M00B: Dataset Setup](docs/milestone/M00B-dataset-setup.md)
 - [ ] [M01: Video Inspection & Decoding](docs/milestone/M01-video-inspection-decoding.md)
 - [ ] [M02: Multi-Camera Ingestion & Temporal Integrity](docs/milestone/M02-temporal-integrity.md)
 - [ ] [M03: Visual Quality Assessment](docs/milestone/M03-visual-quality.md)

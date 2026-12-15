@@ -6,7 +6,8 @@ __pycache__/
 .idea/
 
 # Local data, generated results, and model weights
-/data/
+/data/*
+!/data/README.md
 /outputs/*
 !/outputs/.gitkeep
 /checkpoints/

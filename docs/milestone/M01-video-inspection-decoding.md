@@ -18,7 +18,7 @@
 
 ## Định hướng triển khai
 
-1. Tạo inventory từ video và metadata nguồn.
+1. Đọc inventory đã lập ở M00B.
 2. Dùng FFprobe để khảo sát container, stream và thông số video.
 3. Triển khai decoder PyAV: đọc frame theo luồng, lấy PTS/time base và chuyển đổi timestamp.
 4. So sánh khả năng giải mã của PyAV và OpenCV trên cùng video, cùng phạm vi giải mã.
