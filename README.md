@@ -76,6 +76,10 @@ Gặp mẫu lỗi, lệnh giữ các frame đã đọc, xử lý tiếp các m�
 
 Mẫu lỗi ở ba nguyên nhân đầu không được giải mã nên không có trong Manifest frame và stream metadata.
 
+Mỗi mẫu đọc được ít nhất một frame có một contact sheet `outputs/contact_sheets/<take>_<camera>.jpg`: mỗi giây một frame theo thời điểm trình chiếu, tính từ frame đầu. Mỗi ô ghi `frame_index` và `timestamp_s` (làm tròn 3 chữ số) để tra về Manifest frame; frame thiếu PTS chỉ được lấy nếu là frame đầu, ghi "no PTS". Mẫu không còn đọc được frame nào thì ảnh cũ của nó bị xóa.
+
+Contact sheet chứa hình ảnh từ dataset. Theo điều khoản Ego-Exo4D, chỉ giữ ảnh trên máy: không commit, không đính kèm vào issue hay PR.
+
 Đối chiếu kết quả của `build` với FFprobe trước khi dùng:
 
 ```
