@@ -11,9 +11,9 @@ import pytest
 ROOT = Path(__file__).parents[1]
 
 
-def run_build(tmp_path, env=None):
+def run_frames(tmp_path, command, env=None):
     return subprocess.run(
-        [sys.executable, "-m", "src.frames", "build"]
+        [sys.executable, "-m", "src.frames", command]
         + ["--inventory", str(tmp_path / "inventory.csv")]
         + ["--output-dir", str(tmp_path / "results")],  # does not exist yet
         cwd=ROOT,
@@ -21,6 +21,10 @@ def run_build(tmp_path, env=None):
         capture_output=True,
         text=True,
     )
+
+
+def run_build(tmp_path, env=None):
+    return run_frames(tmp_path, "build", env)
 
 
 def make_video(path, *options):
@@ -211,3 +215,45 @@ def test_missing_tools_stop_the_build(tmp_path):
     assert result.returncode == 1
     [error] = result.stderr.splitlines()
     assert "Missing ffmpeg, ffprobe" in error
+
+
+def test_benchmark_compares_three_modes_on_the_first_camera_of_each_take(tmp_path):
+    late = ["-output_ts_offset", "1.5", "-frames:v", "3"]
+    first = make_video(tmp_path / "first.mp4")
+    write_inventory(tmp_path, cam02=first, cam01=make_video(tmp_path / "o.mp4", *late))
+    inventory = tmp_path / "inventory.csv"
+    other_take = inventory.read_text(encoding="utf-8").splitlines()[2]
+    with inventory.open("a", encoding="utf-8") as file:
+        file.write(other_take.replace("take_a", "take_b") + "\n")
+
+    result = run_frames(tmp_path, "benchmark")
+
+    assert result.returncode == 0, result.stderr
+    entries = json.loads((tmp_path / "results/benchmark.json").read_bytes())
+    modes = ["pyav_single_thread", "pyav_multi_thread", "opencv"]
+    assert [
+        (entry["take_id"], entry["camera_id"], entry["mode"], entry["frames"])
+        for entry in entries
+    ] == [
+        *(("take_a", "cam02", mode, 10) for mode in modes),
+        *(("take_b", "cam01", mode, 3) for mode in modes),
+    ]
+    for entry in entries[:3]:
+        assert entry["first_timestamp_s"] == 0
+        assert entry["last_timestamp_s"] == pytest.approx(0.9)
+    for entry in entries[3:5]:  # OpenCV drops the start offset
+        assert entry["first_timestamp_s"] == 1.5
+    for entry in entries:
+        assert {"decode_s", "peak_rss_bytes"} <= entry.keys()
+
+
+def test_failed_measurement_stops_the_benchmark(tmp_path):
+    truncated_file(tmp_path)
+    write_inventory(tmp_path, bad=tmp_path / "bad.mp4")
+
+    result = run_frames(tmp_path, "benchmark")
+
+    assert result.returncode == 1
+    [error] = result.stderr.splitlines()
+    assert error.startswith("take_a/bad: pyav_single_thread failed: ")
+    assert list((tmp_path / "results").iterdir()) == []

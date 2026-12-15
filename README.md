@@ -63,6 +63,14 @@ uv run python -m src.frames build
 
 Dùng `--inventory` để chọn inventory khác và `--output-dir` để chọn thư mục ghi kết quả. Lệnh dừng với exit 1 ở mẫu lỗi đầu tiên và không ghi kết quả. `timestamp_s` là thời điểm trình chiếu, không phải thời điểm ghi của camera.
 
+So sánh PyAV (tắt và bật đa luồng) với OpenCV trên camera đầu tiên của mỗi take, ghi `outputs/benchmark.json`:
+
+```
+uv run python -m src.frames benchmark
+```
+
+Lệnh nhận `--inventory` và `--output-dir` như `build`, và chỉ chạy trên Windows. Mỗi chế độ đọc hết video và xuất BGR, chạy 3 lần trong tiến trình riêng. `decode_s` (gồm cả mở file) và `peak_rss_bytes` (gồm cả thư viện đã nạp) là trung vị. OpenCV chạy với số luồng mặc định; nó bỏ độ lệch đầu stream và trả 0 khi thiếu PTS, nên timestamp của nó có thể khác PyAV.
+
 Chạy test (không cần dữ liệu Ego-Exo4D):
 
 ```

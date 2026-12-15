@@ -6,6 +6,7 @@ from pathlib import Path
 
 import av
 
+from src.benchmark import benchmark
 from src.decoder import decode_frames
 from src.inspection import inspect_video
 from src.inventory import find_error, load_inventory
@@ -79,6 +80,9 @@ def main():
     command = commands.add_parser("build", help="decode every listed sample")
     command.add_argument("--inventory", default="data/inventory.csv")
     command.add_argument("--output-dir", type=Path, default="outputs")
+    command = commands.add_parser("benchmark", help="compare PyAV with OpenCV")
+    command.add_argument("--inventory", default="data/inventory.csv")
+    command.add_argument("--output-dir", type=Path, default="outputs")
     args = parser.parse_args()
     # Windows pipes may use a code page that cannot encode every video path
     sys.stdout.reconfigure(errors="backslashreplace")
@@ -89,7 +93,10 @@ def main():
     except OSError as error:
         sys.exit(f"Cannot create {args.output_dir}: {error.strerror}")
 
-    build(args.inventory, args.output_dir)
+    if args.command == "build":
+        build(args.inventory, args.output_dir)
+    else:
+        benchmark(args.inventory, args.output_dir)
 
 
 if __name__ == "__main__":
