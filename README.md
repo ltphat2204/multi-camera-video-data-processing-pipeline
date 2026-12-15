@@ -61,7 +61,7 @@ uv run pytest
 
 ## Lộ trình
 
-- [ ] [M00A: Project Setup](docs/milestone/M00A-project-setup.md)
+- [x] [M00A: Project Setup](docs/milestone/M00A-project-setup.md)
 - [ ] [M00B: Dataset Setup](docs/milestone/M00B-dataset-setup.md)
 - [ ] [M01: Video Inspection & Decoding](docs/milestone/M01-video-inspection-decoding.md)
 - [ ] [M02: Multi-Camera Ingestion & Temporal Integrity](docs/milestone/M02-temporal-integrity.md)

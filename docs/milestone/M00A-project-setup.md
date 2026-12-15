@@ -23,6 +23,6 @@ Dựng lại được môi trường và chạy thử trước khi tải dữ li
 
 ## Kiểm chứng đầu ra
 
-- [ ] Cài lại từ môi trường sạch theo README.
-- [ ] Đối chiếu kích thước frame với FFprobe.
-- [ ] Khi thiếu FFmpeg, lệnh báo rõ công cụ cần cài.
+- [x] Cài lại từ môi trường sạch theo README.
+- [x] Đối chiếu kích thước frame với FFprobe.
+- [x] Khi thiếu FFmpeg, lệnh báo rõ công cụ cần cài.
