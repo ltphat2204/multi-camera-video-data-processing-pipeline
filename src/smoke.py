@@ -16,8 +16,8 @@ def load_videos(config_path):
         config = yaml.safe_load(Path(config_path).read_bytes())
     except OSError as error:
         sys.exit(f"Cannot read config {config_path}: {error.strerror}")
-    except (yaml.YAMLError, ValueError) as error:
-        # YAML errors span several lines
+    except Exception as error:
+        # PyYAML also leaks KeyError, AttributeError, etc.; its messages span several lines
         sys.exit(f"Invalid YAML in {config_path}: {' '.join(str(error).split())}")
 
     videos = config.get("videos") if isinstance(config, dict) else None
@@ -58,6 +58,8 @@ def check_video(video):
         sys.exit(f"PyAV cannot decode {video}: {error.strerror}")
     if frame is None:
         sys.exit(f"PyAV cannot decode {video}: no frames")
+    if frame.is_corrupt:
+        sys.exit(f"PyAV cannot decode {video}: first frame is corrupt")
     frame_size = f"{frame.width}x{frame.height}"
     if frame_size != probed_size:
         sys.exit(f"Size mismatch in {video}: FFprobe {probed_size}, PyAV {frame_size}")

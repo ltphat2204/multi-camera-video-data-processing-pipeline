@@ -6,13 +6,19 @@ from pathlib import Path
 ROOT = Path(__file__).parents[1]
 
 
-def test_missing_ffmpeg_tools_are_reported(tmp_path):
-    result = subprocess.run(
-        [sys.executable, "-m", "src.smoke", "--config", "configs/smoke.yaml"],
+def run_smoke(config, launcher=("-m", "src.smoke"), env=None):
+    return subprocess.run(
+        [sys.executable, *launcher, "--config", str(config)],
         cwd=ROOT,
-        env={**os.environ, "PATH": str(tmp_path)},
+        env=env,
         capture_output=True,
         text=True,
+    )
+
+
+def test_missing_ffmpeg_tools_are_reported(tmp_path):
+    result = run_smoke(
+        "configs/smoke.yaml", env={**os.environ, "PATH": str(tmp_path)}
     )
 
     assert result.returncode == 1
@@ -22,7 +28,7 @@ def test_missing_ffmpeg_tools_are_reported(tmp_path):
     ]
 
 
-def make_config(tmp_path):
+def make_video_config(tmp_path):
     video = tmp_path / "video.mp4"
     source = "testsrc=duration=2:size=320x240:rate=30"
     subprocess.run(
@@ -34,12 +40,7 @@ def make_config(tmp_path):
 
 
 def test_valid_video_passes(tmp_path):
-    result = subprocess.run(
-        [sys.executable, "-m", "src.smoke", "--config", str(make_config(tmp_path))],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
+    result = run_smoke(make_video_config(tmp_path))
 
     assert result.returncode == 0, result.stderr
     assert "320x240" in result.stdout
@@ -47,7 +48,7 @@ def test_valid_video_passes(tmp_path):
 
 def test_size_mismatch_is_reported(tmp_path):
     # Run the real command, with only the width reported by FFprobe changed
-    fake_ffprobe = """
+    patched_smoke = """
 import runpy, subprocess
 real_run = subprocess.run
 def run(*args, **kwargs):
@@ -57,13 +58,7 @@ def run(*args, **kwargs):
 subprocess.run = run
 runpy.run_module("src.smoke", run_name="__main__")
 """
-    config = make_config(tmp_path)
-    result = subprocess.run(
-        [sys.executable, "-c", fake_ffprobe, "--config", str(config)],
-        cwd=ROOT,
-        capture_output=True,
-        text=True,
-    )
+    result = run_smoke(make_video_config(tmp_path), launcher=("-c", patched_smoke))
 
     assert result.returncode == 1
     [error] = result.stderr.splitlines()
