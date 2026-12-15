@@ -76,6 +76,14 @@ Gặp mẫu lỗi, lệnh giữ các frame đã đọc, xử lý tiếp các m�
 
 Mẫu lỗi ở ba nguyên nhân đầu không được giải mã nên không có trong Manifest frame và stream metadata.
 
+Đối chiếu kết quả của `build` với FFprobe trước khi dùng:
+
+```
+uv run python -m src.frames check
+```
+
+Lệnh nhận `--inventory` và `--output-dir` như `build`, và không ghi file nào. Với mẫu không lỗi, PTS theo thứ tự trình chiếu, số frame, `timestamp_s` và stream metadata phải khớp hoàn toàn. Mẫu đã có trong báo cáo lỗi không được so, vì FFprobe có thể đọc tiếp qua chỗ hỏng. Mẫu trong inventory mà không có trong Manifest frame lẫn báo cáo, hoặc ngược lại, là sai lệch. Mỗi sai lệch được in một dòng kèm tên mẫu, và lệnh trả exit 1; thiếu file kết quả hoặc file sai cấu trúc thì lệnh dừng ngay với exit 1. Lệnh không kiểm tra lại checksum của video.
+
 So sánh PyAV (tắt và bật đa luồng) với OpenCV trên camera đầu tiên của mỗi take, ghi `outputs/benchmark.json`:
 
 ```

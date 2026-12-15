@@ -7,6 +7,7 @@ from pathlib import Path
 import av
 
 from src.benchmark import benchmark
+from src.check import check
 from src.decoder import decode_frames
 from src.inspection import inspect_video
 from src.inventory import find_error, load_inventory
@@ -110,12 +111,19 @@ def main():
     command = commands.add_parser("build", help="decode every listed sample")
     command.add_argument("--inventory", default="data/inventory.csv")
     command.add_argument("--output-dir", type=Path, default="outputs")
+    command = commands.add_parser("check", help="compare the artifacts with FFprobe")
+    command.add_argument("--inventory", default="data/inventory.csv")
+    command.add_argument("--output-dir", type=Path, default="outputs")
     command = commands.add_parser("benchmark", help="compare PyAV with OpenCV")
     command.add_argument("--inventory", default="data/inventory.csv")
     command.add_argument("--output-dir", type=Path, default="outputs")
     args = parser.parse_args()
     # Windows pipes may use a code page that cannot encode every video path
     sys.stdout.reconfigure(errors="backslashreplace")
+
+    if args.command == "check":
+        check(args.inventory, args.output_dir, COLUMNS)
+        return
 
     # Before decoding, so that a bad path cannot lose its result
     try:

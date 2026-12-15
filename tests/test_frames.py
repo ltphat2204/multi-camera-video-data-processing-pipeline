@@ -311,3 +311,184 @@ def test_failed_measurement_stops_the_benchmark(tmp_path):
     [error] = result.stderr.splitlines()
     assert error.startswith("take_a/bad: pyav_single_thread failed: ")
     assert list((tmp_path / "results").iterdir()) == []
+
+
+def build_two_samples(tmp_path):
+    videos = {camera: make_video(tmp_path / f"{camera}.mp4") for camera in ("a", "b")}
+    write_inventory(tmp_path, **videos)
+    result = run_build(tmp_path)
+    assert result.returncode == 0, result.stderr
+
+
+def edit(path, old, new):
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def run_check(tmp_path):
+    """Return the exit code and the lines about samples, in order."""
+    result = run_frames(tmp_path, "check")
+    assert result.stderr == ""
+    lines = result.stdout.splitlines()
+    return result.returncode, [line for line in lines if line.startswith("take_")]
+
+
+def test_check_accepts_untouched_artifacts(tmp_path):
+    late = ["-output_ts_offset", "1.5", "-frames:v", "3"]
+    gap = ["-vf", "select='not(between(n,3,6))'", "-fps_mode", "passthrough"]
+    write_inventory(
+        tmp_path,
+        plain=make_video(tmp_path / "plain.mp4"),
+        late=make_video(tmp_path / "late.mp4", *late),
+        gap=make_video(tmp_path / "gap.mp4", *gap),
+    )
+    run_build(tmp_path)
+
+    assert run_check(tmp_path) == (0, [])
+
+
+def test_check_finds_a_changed_pts(tmp_path):
+    build_two_samples(tmp_path)
+    edit(tmp_path / "results/frames.csv", "b.mp4,0,3,300,", "b.mp4,0,3,301,")
+
+    code, [problem] = run_check(tmp_path)
+
+    assert code == 1
+    assert problem.startswith("take_a/b: ")
+    assert "pts" in problem and "301" in problem and "300" in problem
+
+
+@pytest.mark.parametrize(
+    ("new", "expected"),
+    [
+        (None, ["9 frames", "10"]),
+        ("b.mp4,0,3,,1/1000,0.3", ["pts", "300"]),
+        ("b.mp4,0,3,300,1/1000,0.31", ["timestamp_s", "0.31"]),
+        ("b.mp4,0,3,300,1/999,0.3", ["time_base", "1/999"]),
+        ("b.mp4,0,4,300,1/1000,0.3", ["frame_index", "4"]),
+        ("b.mp4,1,3,300,1/1000,0.3", ["stream_id", "1"]),
+        ("other.mp4,0,3,300,1/1000,0.3", ["uri", "other.mp4"]),
+    ],
+)
+def test_check_finds_a_changed_or_deleted_row(tmp_path, new, expected):
+    build_two_samples(tmp_path)
+    old = "b.mp4,0,3,300,1/1000,0.3"
+    if new is None:
+        old, new = f"take_a,b,{tmp_path.as_posix()}/{old}\n", ""
+    edit(tmp_path / "results/frames.csv", old, new)
+
+    code, [problem] = run_check(tmp_path)
+
+    assert code == 1
+    assert problem.startswith("take_a/b: ")
+    assert all(text in problem for text in expected), problem
+
+
+@pytest.mark.parametrize(
+    ("key", "value"), [("time_base", "1/999"), ("duration_s", 1.001)]
+)
+def test_check_finds_changed_stream_metadata(tmp_path, key, value):
+    build_two_samples(tmp_path)
+    path = tmp_path / "results/streams.json"
+    streams = json.loads(path.read_bytes())
+    streams[1][key] = value
+    path.write_text(json.dumps(streams), encoding="utf-8")
+
+    code, [problem] = run_check(tmp_path)
+
+    assert code == 1
+    assert problem.startswith("take_a/b: ")
+    assert key in problem and str(value) in problem
+
+
+@pytest.mark.parametrize("make_samples", [missing_file, truncated_file, no_pts])
+def test_check_only_needs_bad_samples_to_be_reported(tmp_path, make_samples):
+    make_samples(tmp_path)
+    run_build(tmp_path)
+
+    assert run_check(tmp_path) == (0, [])
+
+
+@pytest.mark.parametrize(
+    ("make_samples", "expected"),
+    [(missing_file, "neither"), (no_pts, "10 frames without PTS")],
+)
+def test_check_finds_an_unreported_bad_sample(tmp_path, make_samples, expected):
+    make_samples(tmp_path)
+    run_build(tmp_path)
+    report = tmp_path / "results/frames_report.json"
+    report.write_text('{"valid": 1, "invalid": 0, "errors": []}')
+
+    code, [problem] = run_check(tmp_path)
+
+    assert code == 1
+    assert problem.startswith("take_a/bad: ")
+    assert expected in problem
+
+
+def test_check_goes_on_after_each_bad_sample(tmp_path):
+    build_two_samples(tmp_path)
+    (tmp_path / "a.mp4").unlink()
+    edit(tmp_path / "results/frames.csv", "b.mp4,0,3,300,", "b.mp4,0,3,301,")
+
+    code, [missing, changed] = run_check(tmp_path)
+
+    assert code == 1
+    assert missing.startswith("take_a/a: ") and "a.mp4" in missing
+    assert changed.startswith("take_a/b: ") and "301" in changed
+
+
+def test_check_compares_the_samples_with_the_inventory(tmp_path):
+    build_two_samples(tmp_path)
+    (tmp_path / "results/frames_report.json").write_text(
+        '{"errors": [{"take_id": "take_a", "camera_id": "reported"}]}'
+    )
+    # The artifacts now list b, which the inventory does not, and lack c
+    edit(tmp_path / "inventory.csv", "take_a,b,", "take_a,c,")
+
+    code, problems = run_check(tmp_path)
+
+    assert code == 1
+    assert [problem.partition(": ")[0] for problem in problems] == [
+        "take_a/c",
+        "take_a/b",
+        "take_a/reported",
+    ]
+
+
+@pytest.mark.parametrize(
+    ("artifact", "content"),
+    [
+        ("frames.csv", None),
+        ("streams.json", None),
+        ("frames_report.json", None),
+        ("frames.csv", ""),
+        ("frames.csv", "take_id,camera_id\ntake_a,a\n"),
+        ("frames.csv", "HEADERtake_a,a\n"),
+        ("frames.csv", "HEADERtake_a,a,a.mp4,0,0,0.5,1/1000,0.0\n"),
+        ("frames.csv", "HEADERtake_a,a,a.mp4,0,0,0,1/1000,zero\n"),
+        ("streams.json", "[{"),
+        ("streams.json", "{}"),
+        ("streams.json", "[1]"),
+        ("streams.json", '[{"take_id": "take_a"}]'),
+        ("streams.json", '[{"take_id": "take_a", "camera_id": []}]'),
+        ("frames_report.json", "[]"),
+        ("frames_report.json", "{}"),
+        ("frames_report.json", '{"errors": null}'),
+    ],
+)
+def test_check_stops_at_a_missing_or_malformed_artifact(tmp_path, artifact, content):
+    build_two_samples(tmp_path)
+    path = tmp_path / "results" / artifact
+    if content is None:
+        path.unlink()
+    else:
+        header = path.read_text(encoding="utf-8").splitlines()[0] + "\n"
+        path.write_text(content.replace("HEADER", header))
+
+    result = run_frames(tmp_path, "check")
+
+    assert result.returncode == 1
+    [error] = result.stderr.splitlines()
+    assert artifact in error
