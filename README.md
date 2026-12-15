@@ -55,13 +55,26 @@ Kiểm tra công cụ, thư viện và giải mã frame đầu của hai video t
 uv run python -m src.smoke --config configs/smoke.yaml
 ```
 
-Giải mã toàn bộ mẫu trong inventory, ghi Manifest frame (`outputs/frames.csv`) và stream metadata (`outputs/streams.json`):
+Giải mã toàn bộ mẫu trong inventory, ghi Manifest frame (`outputs/frames.csv`), stream metadata (`outputs/streams.json`) và báo cáo lỗi (`outputs/frames_report.json`):
 
 ```
 uv run python -m src.frames build
 ```
 
-Dùng `--inventory` để chọn inventory khác và `--output-dir` để chọn thư mục ghi kết quả. Lệnh dừng với exit 1 ở mẫu lỗi đầu tiên và không ghi kết quả. `timestamp_s` là thời điểm trình chiếu, không phải thời điểm ghi của camera.
+Dùng `--inventory` để chọn inventory khác và `--output-dir` để chọn thư mục ghi kết quả. `timestamp_s` là thời điểm trình chiếu, không phải thời điểm ghi của camera.
+
+Gặp mẫu lỗi, lệnh giữ các frame đã đọc, xử lý tiếp các mẫu còn lại, ghi đủ kết quả rồi trả exit 1. Báo cáo gồm số mẫu đạt (`valid`), số mẫu lỗi (`invalid`) và danh sách `errors`; mỗi mẫu lỗi có `reason`, `detail` và số frame đã đọc (`decoded_frames`). `reason` là nguyên nhân đầu tiên theo thứ tự:
+
+| `reason` | Ý nghĩa |
+| --- | --- |
+| `missing_file` | Không tìm thấy file |
+| `checksum_mismatch` | SHA-256 khác inventory |
+| `unreadable` | Không đọc được thông số hoặc frame đầu |
+| `decode_error` | Decoder báo lỗi giữa chừng |
+| `frame_count_mismatch` | Số frame giải mã được khác số frame container khai báo; bỏ qua nếu container không khai báo |
+| `missing_pts` | Có frame thiếu PTS; frame đó vẫn có dòng, với `pts` và `timestamp_s` để trống |
+
+Mẫu lỗi ở ba nguyên nhân đầu không được giải mã nên không có trong Manifest frame và stream metadata.
 
 So sánh PyAV (tắt và bật đa luồng) với OpenCV trên camera đầu tiên của mỗi take, ghi `outputs/benchmark.json`:
 
