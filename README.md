@@ -37,6 +37,8 @@ Python · FFmpeg/FFprobe · PyAV · OpenCV · PyArrow/Parquet
 
 Nguồn chính là một tập con nhỏ của [Ego-Exo4D](https://docs.ego-exo4d-data.org/overview/). Repo không chứa dữ liệu và không công bố video hạn chế quyền.
 
+Trích dẫn: Ego-Exo4D: Understanding Skilled Human Activity from First- and Third-Person Perspectives. https://arxiv.org/abs/2311.18259
+
 ## Cài đặt
 
 Yêu cầu: [uv](https://docs.astral.sh/uv/) và [FFmpeg](https://ffmpeg.org/download.html) 8.1, có `ffmpeg` và `ffprobe` trong PATH.
