@@ -10,6 +10,7 @@ from pathlib import Path
 
 from src import freeze
 from src.check import load_frames
+from src.evaluate import evaluate
 from src.frames import COLUMNS as FRAME_COLUMNS
 from src.inventory import load_inventory
 
@@ -396,11 +397,17 @@ def main():
     command.add_argument("--inventory", default="data/inventory.csv")
     command.add_argument("--output-dir", type=Path, default="outputs")
     command.add_argument("--config", default="configs/temporal.yaml")
+    command = commands.add_parser("evaluate", help="score a report against the labels")
+    command.add_argument("--output-dir", type=Path, default="outputs/faults")
+    command.add_argument("--labels-dir", type=Path, default="data/fault_labels")
     args = parser.parse_args()
     # Windows pipes may use a code page that cannot encode every video path
     sys.stdout.reconfigure(errors="backslashreplace")
 
-    build(args.inventory, args.output_dir, args.config)
+    if args.command == "build":
+        build(args.inventory, args.output_dir, args.config)
+    else:
+        evaluate(args.output_dir, args.labels_dir)
 
 
 if __name__ == "__main__":
