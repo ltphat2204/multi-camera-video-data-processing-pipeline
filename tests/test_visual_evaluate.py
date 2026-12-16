@@ -15,6 +15,20 @@ SCORES = (
 )
 
 
+THRESHOLDS = {
+    "underexposed_threshold": 40,
+    "overexposed_threshold": 215,
+    "blur_threshold": 0.4,
+    "occlusion_threshold": 0.2,
+}
+
+
+def write_config(tmp_path, **changed):
+    config = THRESHOLDS | changed
+    text = "".join(f"{name}: {value}\n" for name, value in config.items())
+    (tmp_path / "config.yaml").write_text(text, encoding="utf-8")
+
+
 def label(case, kind, level="", start=4, end=5, split="evaluation", camera="cam01"):
     if kind == "clean":
         start = end = ""
@@ -34,11 +48,13 @@ def write_report(path, findings, cameras=("cam01",)):
         }
         for take, entries in findings.items()
     ]
-    path.write_text(json.dumps({"takes": takes}), encoding="utf-8")
+    report = {"thresholds": THRESHOLDS, "takes": takes}
+    path.write_text(json.dumps(report), encoding="utf-8")
 
 
 def write_inputs(tmp_path, labels, findings, qr=(), source=()):
     """Write the labels and reports of the cases, then those of the source videos."""
+    write_config(tmp_path)
     for name in ("labels", "results", "source"):
         (tmp_path / name).mkdir()
     for name, lines in (("labels.csv", [LABELS, *labels]), ("qr_labels.csv", [QR, *qr])):
@@ -75,7 +91,8 @@ def evaluate(tmp_path):
         [sys.executable, "-m", "src.visual", "evaluate"]
         + ["--labels-dir", str(tmp_path / "labels")]
         + ["--output-dir", str(tmp_path / "results")]
-        + ["--source-output-dir", str(tmp_path / "source")],
+        + ["--source-output-dir", str(tmp_path / "source")]
+        + ["--config", str(tmp_path / "config.yaml")],
         cwd=ROOT,
         capture_output=True,
         text=True,
@@ -292,6 +309,23 @@ def test_results_older_than_their_inputs_are_not_scored(tmp_path, newer):
     assert not (tmp_path / "results/visual_evaluation.json").exists()
 
 
+@pytest.mark.parametrize("directory", ["results", "source"])
+@pytest.mark.parametrize("recorded", [THRESHOLDS | {"blur_threshold": 0.5}, None])
+def test_report_made_with_other_thresholds_is_not_scored(tmp_path, directory, recorded):
+    write_inputs(tmp_path, [label("a", "clean")], {"a": []})
+    path = tmp_path / directory / "visual_report.json"
+    report = json.loads(path.read_bytes())
+    report["thresholds"] = recorded
+    path.write_text(json.dumps(report), encoding="utf-8")
+
+    result = evaluate(tmp_path)
+
+    assert result.returncode == 1
+    [error] = result.stderr.splitlines()
+    assert str(path) in error and "thresholds" in error
+    assert not (tmp_path / "results/visual_evaluation.json").exists()
+
+
 def suggest(tmp_path, labels, cases, qr=()):
     """Evaluate hand-written score tables; return the result and suggested values."""
     write_inputs(tmp_path, labels, {case: [] for case in cases}, qr)
@@ -406,3 +440,18 @@ def test_a_type_no_threshold_can_detect_gets_no_suggestion(tmp_path):
     }
     assert "suggested blur_threshold: none" in result.stdout
     assert "needs blur_threshold and overexposed_threshold" in result.stdout
+
+
+def test_suggestion_reaches_the_best_when_the_middle_of_the_range_does_not(tmp_path):
+    case = frames()
+    # 0.503 and 0.497 are tried as 0.5, the middle of the best range 0.2 to 0.8.
+    # At 0.5 itself only the last one is flagged, as a second finding: a false alarm
+    sharpness = [0.8, 0.8, 1, 1, 0.2, 0.2, 0.2, 0.503, 0.503, 0.497]
+    for row, value in zip(case, sharpness):
+        row["sharpness"] = value
+
+    _, proposals = suggest(tmp_path, [threshold_label("a", "blur")], {"a": case})
+
+    blur = proposals["blur_threshold"]
+    assert blur["value"] in (0.35, 0.65)
+    assert (blur["tp"], blur["fp"], blur["f1"]) == (1, 0, 1.0)

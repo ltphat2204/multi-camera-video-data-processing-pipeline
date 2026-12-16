@@ -92,6 +92,7 @@ Lệnh đọc:
 - `--labels-dir` (mặc định `data/fault_labels/visual`): `labels.csv` của tập đối chứng lỗi hình ảnh và `qr_labels.csv`.
 - `--output-dir` (mặc định `outputs/visual_faults`): `visual_report.json` của tập đối chứng.
 - `--source-output-dir` (mặc định `outputs`): `visual_report.json` của video gốc.
+- `--config` (mặc định [`configs/visual.yaml`](../../configs/visual.yaml)): ngưỡng mà cả hai báo cáo phải dùng.
 
 `--output-dir` còn phải có `visual_scores.csv` của cùng lần chạy. Lệnh không giải mã video và không sửa cấu hình. Làm theo đúng thứ tự, để kết quả đánh giá không bị chỉnh theo đáp án:
 
@@ -137,9 +138,9 @@ Một phát hiện đúng khi cùng ca, đúng camera, đúng loại và có IoU
 
 Ngưỡng được đề xuất chỉ từ các ca `split = threshold`, bằng điểm trong `visual_scores.csv`, với đúng cách gộp khoảng và cách chấm của lần chạy thật (kể cả bỏ qua đoạn QR). Kết quả của tập đánh giá không ảnh hưởng ngưỡng.
 
-- Mỗi ngưỡng lấy F1 cao nhất của loại tương ứng. Cả một khoảng giá trị cho F1 bằng nhau thì lấy điểm giữa; nhiều khoảng rời nhau cùng F1 thì lấy khoảng rộng nhất (bằng nhau nữa thì khoảng thấp hơn).
+- Mỗi ngưỡng lấy F1 cao nhất của loại tương ứng. Cả một khoảng giá trị cho F1 bằng nhau thì lấy điểm giữa; nhiều khoảng rời nhau cùng F1 thì lấy khoảng rộng nhất (bằng nhau nữa thì khoảng thấp hơn). Nếu điểm giữa cho F1 thấp hơn (do giá trị thử được làm tròn) thì lấy giá trị đã thử trong khoảng, gần điểm giữa nhất.
 - `occlusion_threshold` được chọn sau cùng, với `blur_threshold` và `overexposed_threshold` vừa đề xuất. Một trong hai không có đề xuất thì `occlusion_threshold` cũng không có.
 - Ngưỡng không bắt đúng được ca nào thì không có đề xuất, lệnh in `none` kèm lý do.
 - Điểm được làm tròn khi tìm giá trị thử: độ sáng đến số nguyên, `sharpness` 2 chữ số, `occlusion` 4 chữ số.
 
-Đánh giá xong thì exit 0, dù kết quả cao hay thấp. Đầu vào thiếu, sai cấu trúc, nhãn và báo cáo không cùng danh sách ca, hoặc đoạn QR trỏ tới mẫu không có trong báo cáo thì dừng ngay với exit 1. Lệnh cũng dừng nếu kết quả đã cũ (theo thời gian sửa file): `labels.csv` mới hơn `frames.csv` của tập đối chứng, hoặc `frames.csv` mới hơn `visual_report.json` cùng thư mục; ở tập đối chứng, `visual_scores.csv` phải nằm giữa hai file này. Lệnh không kiểm tra cấu hình ngưỡng, nên đổi ngưỡng thì phải tự chạy lại `visual build`. Kết quả đánh giá chỉ giữ trên máy.
+Đánh giá xong thì exit 0, dù kết quả cao hay thấp. Đầu vào thiếu, sai cấu trúc, nhãn và báo cáo không cùng danh sách ca, hoặc đoạn QR trỏ tới mẫu không có trong báo cáo thì dừng ngay với exit 1. Lệnh cũng dừng nếu kết quả đã cũ (theo thời gian sửa file): `labels.csv` mới hơn `frames.csv` của tập đối chứng, hoặc `frames.csv` mới hơn `visual_report.json` cùng thư mục; ở tập đối chứng, `visual_scores.csv` phải nằm giữa hai file này. Lệnh cũng dừng nếu `thresholds` trong một trong hai báo cáo khác cấu hình, nên đổi ngưỡng thì phải chạy lại `visual build` trên cả hai. Kết quả đánh giá chỉ giữ trên máy.

@@ -50,9 +50,9 @@ Các trường hợp khác là mức `suspicion`. Các ngưỡng hiện tại l�
 
 ## Báo cáo và kết luận
 
-`outputs/visual_report.json` có `takes`, mỗi take gồm `take_id` và:
+`outputs/visual_report.json` có `thresholds` (bốn ngưỡng đã dùng) và `takes`, mỗi take gồm `take_id` và:
 
-- `cameras`: `camera_id`, `verdict`, `usual_sharpness` (trung vị mức thường của các ô được dùng; thấp bất thường so với camera tương tự gợi ý mất nét suốt video; bằng 0 là không có texture, không có trường này là không chấm được frame nào) và `decode_error` (chỉ có khi mẫu không chấm được trọn vẹn).
+- `cameras`: `camera_id`, `verdict`, `usual_sharpness` (trung vị mức thường của các ô được dùng; thấp bất thường so với camera tương tự gợi ý mất nét suốt video; bằng 0 là không có texture, không có trường này là không chấm được frame nào), `decode_error` (chỉ có khi mẫu không chấm được trọn vẹn), `texture_error` (chỉ có khi video không có texture nên không chấm được mờ và che khuất) và `sheet_error` (chỉ có khi lần giải mã để vẽ contact sheet lỗi hoặc thiếu frame; hàng của camera đó bị bỏ khỏi contact sheet).
 - `findings`: cùng cấu trúc với [QA thời gian](temporal.md): `camera_id`, `type`, `severity`, `start_s`, `end_s`, `value`.
 
 | `verdict` | Điều kiện |
@@ -60,11 +60,11 @@ Các trường hợp khác là mức `suspicion`. Các ngưỡng hiện tại l�
 | `fail` | Có phát hiện mức `error` |
 | `review` | Chỉ có nghi vấn |
 | `pass` | Không có phát hiện |
-| `null` | Mẫu không chấm được trọn vẹn và không có phát hiện mức `error` |
+| `null` | Mẫu không chấm được trọn vẹn hoặc không có texture, và không có phát hiện mức `error` |
 
 Mẫu không chấm được trọn vẹn khi không có frame trong Manifest frame, có trong `errors` của `frames_report.json` (kể cả frame hỏng mà decoder vẫn trả về), hoặc lần giải mã này lỗi hay cho số frame khác Manifest frame. Phần đọc được vẫn được chấm.
 
-Exit 1 khi có phát hiện mức `error` hoặc có mẫu không chấm được trọn vẹn, sau khi đã xử lý mọi take và ghi đủ kết quả. Chỉ có nghi vấn thì exit 0. Cấu hình, inventory, Manifest frame hoặc `frames_report.json` thiếu hay sai cấu trúc thì dừng ngay với exit 1.
+Exit 1 khi có phát hiện mức `error`, `decode_error`, `texture_error` hoặc `sheet_error`, sau khi đã xử lý mọi take và ghi đủ kết quả. Chỉ có nghi vấn thì exit 0. Cấu hình, inventory, Manifest frame hoặc `frames_report.json` thiếu hay sai cấu trúc thì dừng ngay với exit 1.
 
 ## Giới hạn của phát hiện mờ
 

@@ -4,7 +4,7 @@ from bisect import bisect_right
 
 from src import freeze
 from src.check import read_csv
-from src.faults import LABEL_COLUMNS, VISUAL
+from src.faults import LABEL_COLUMNS, VISUAL_TYPES
 
 TYPES = ["missing_camera", "frame_gap", "freeze", "offset", "drift"]
 TYPES += ["missing_coverage", "duplicate_pts"]  # no case injects the last one
@@ -246,7 +246,7 @@ QR_COLUMNS = ["take_id", "camera_id", "start_s", "end_s"]
 
 def parse_visual_label(row):
     kind = row["fault_type"]
-    if kind not in (*VISUAL, "clean") or not row["camera_id"]:
+    if kind not in (*VISUAL_TYPES, "clean") or not row["camera_id"]:
         raise ValueError("needs a known fault_type and a camera_id")
     if row["split"] not in SPLITS:
         raise ValueError(f"split must be one of {SPLITS}")
@@ -265,7 +265,7 @@ def parse_qr_label(row):
     return row | {"fault_type": "occlusion"}
 
 
-def seen(label, finding):
+def matches_label(label, finding):
     """Right type, right camera and enough overlap."""
     return (
         finding["type"] == label["fault_type"]
@@ -278,7 +278,7 @@ def match(labels, findings):
     """Give each label at most one finding; return the labels hit and the rest found."""
     hits, rest = [], list(findings)
     for label in labels:
-        hit = next((entry for entry in rest if seen(label, entry)), None)
+        hit = next((entry for entry in rest if matches_label(label, entry)), None)
         if hit:
             hits.append(label)
             rest.remove(hit)
@@ -292,7 +292,7 @@ def with_f1(tp, fp, fn):
 
 def score_visual(labels, findings, qr):
     """Return the counts per split and type, and the recall per level."""
-    counts = {split: {kind: [0, 0, 0] for kind in VISUAL} for split in SPLITS}
+    counts = {split: {kind: [0, 0, 0] for kind in VISUAL_TYPES} for split in SPLITS}
     levels = {split: {} for split in SPLITS}
     for label in labels:
         split, fault = label["split"], label["fault_type"]
@@ -305,7 +305,7 @@ def score_visual(labels, findings, qr):
             == (label["source_take_id"], label["camera_id"])
         ]
         for entry in rest:
-            if not any(seen(phone, entry) for phone in phones):
+            if not any(matches_label(phone, entry) for phone in phones):
                 counts[split][entry["type"]][1] += 1
         if fault == "clean":
             continue
@@ -341,7 +341,7 @@ def score_qr(qr, findings):
     return with_f1(hits, false_alarms, len(qr) - hits)
 
 
-def evaluate_visual(output_dir, labels_dir, source_output_dir, suggest):
+def evaluate_visual(output_dir, labels_dir, source_output_dir, suggest, thresholds):
     """Compare the visual reports of the cases and of the source videos with labels."""
     labels_path = labels_dir / "labels.csv"
     qr_path = labels_dir / "qr_labels.csv"
@@ -350,9 +350,15 @@ def evaluate_visual(output_dir, labels_dir, source_output_dir, suggest):
     source_path = source_output_dir / "visual_report.json"
     labels = read_csv(labels_path, LABEL_COLUMNS, parse_visual_label)
     qr = read_csv(qr_path, QR_COLUMNS, parse_qr_label)
-    findings, samples, decode_errors = load_report(report_path, VISUAL, VISUAL)
-    source, source_samples, source_errors = load_report(source_path, VISUAL, VISUAL)
+    findings, samples, decode_errors = load_report(report_path, VISUAL_TYPES, VISUAL_TYPES)
+    source, source_samples, source_errors = load_report(source_path, VISUAL_TYPES, VISUAL_TYPES)
 
+    for path in (report_path, source_path):
+        if json.loads(path.read_bytes()).get("thresholds") != thresholds:
+            sys.exit(
+                f"{path} was not made with the thresholds of the config: "
+                "run visual build again"
+            )
     check_cases(labels, findings, labels_path, report_path)
     for label in labels:
         if (label["take_id"], label["camera_id"]) not in samples:

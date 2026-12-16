@@ -1,6 +1,6 @@
 # Cases that `faults build` makes with visual faults: one camera per case.
 # Every case below is applied to every camera of every take of the subset.
-# A fault lasts `frames` frames from `at`, a fraction of the video, which skips the QR segments.
+# A fault lasts `frames` frames from `at`, a fraction of the video.
 # level: sigma in px for gauss blur, kernel width in px for motion blur, EV for exposure,
 # and percent of the frame width, from the left, for occlusion.
 threshold_take: cmu_bike08_5  # its cases choose thresholds, the others evaluate

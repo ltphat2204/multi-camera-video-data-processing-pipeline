@@ -76,6 +76,8 @@ def relative_energy(blocks):
     textured half counts.
     """
     usual = np.median(blocks, axis=0)
+    # shortcut: the median over one video calls a fault that lasts over half of it, or what
+    # a moving camera sees, usual; compare with another reference when takes have either
     textured = (usual >= np.median(usual)) & (usual > 0)
     if not textured.any():
         return None, 0.0
@@ -266,21 +268,28 @@ def suggest_thresholds(path, labels, qr):
         # Between two neighbouring scores every value flags the same frames
         best, ranges, joined = 0, [], False
         for low, high in zip(limits, limits[1:]):
-            found = counts(kind, find, thresholds | {name: (low + high) / 2})
+            middle = (low + high) / 2
+            found = counts(kind, find, thresholds | {name: middle})
             f1 = found["f1"] if found["tp"] else 0
             if f1 > best:
                 best, ranges, joined = f1, [], False
             if best and f1 == best:
                 if joined:
                     ranges[-1][1] = high
+                    ranges[-1][2].append(middle)
                 else:
-                    ranges.append([low, high])
+                    ranges.append([low, high, [middle]])
             joined = f1 == best
         proposals[name] = None
         if ranges:
-            low, high = max(ranges, key=lambda found: found[1] - found[0])
-            value = round((low + high) / 2, 6)
+            low, high, tried = max(ranges, key=lambda found: found[1] - found[0])
+            middle = (low + high) / 2
+            value = round(middle, 6)
             found = counts(kind, find, thresholds | {name: value})
+            # Scores are not rounded as the limits are, so the middle was never tried
+            if not found["tp"] or found["f1"] < best:
+                value = round(min(tried, key=lambda t: abs(t - middle)), 6)
+                found = counts(kind, find, thresholds | {name: value})
             proposals[name] = {"value": value} | found
     return proposals
 
@@ -324,16 +333,31 @@ def build(inventory, output_dir, config):
         timed = scores[: len(times)]
         found = exposure_findings(camera, times, timed, thresholds)
         found += texture_findings(camera, times, timed, thresholds)
-        summary = {"camera_id": camera, "verdict": verdict(found, error)}
+        # Scored, but nothing to compare: blur and occlusion stay unknown
+        flat = "No texture: blur and occlusion cannot be scored" if usual == 0 else None
+        summary = {"camera_id": camera, "verdict": verdict(found, error or flat)}
         if usual is not None:
             summary["usual_sharpness"] = usual
         if error:
             summary["decode_error"] = error
             print(f"{take_id}/{camera}: decode_error: {error}")
+        if flat:
+            summary["texture_error"] = flat
+            print(f"{take_id}/{camera}: texture_error: {flat}")
         take["cameras"].append(summary)
         take["findings"] += found
         sheet = sheets.setdefault(take_id, ContactSheet())
-        sheet.cells += finding_cells(row["uri"], times, found)
+        # A second decode: it can fail where the first one did not
+        try:
+            cells = finding_cells(row["uri"], times, found)
+            failure = "it ended early" if any(cell is None for cell in cells) else None
+        except (av.FFmpegError, OSError, IndexError) as raised:
+            failure = raised
+        if failure:
+            summary["sheet_error"] = f"Cannot decode {row['uri']} again: {failure}"
+            print(f"{take_id}/{camera}: sheet_error: {summary['sheet_error']}")
+        else:
+            sheet.cells += cells
 
     scores_path = output_dir / "visual_scores.csv"
     report_path = output_dir / "visual_report.json"
@@ -342,10 +366,10 @@ def build(inventory, output_dir, config):
             writer = csv.DictWriter(file, COLUMNS, lineterminator="\n")
             writer.writeheader()
             writer.writerows(table)
+        used = {name: thresholds[name] for name in THRESHOLDS}
+        report = {"thresholds": used, "takes": list(takes.values())}
         report_path.write_text(
-            json.dumps({"takes": list(takes.values())}, indent=2, ensure_ascii=False)
-            + "\n",
-            encoding="utf-8",
+            json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
         # Not the directory of the frames build sheets, which this must not overwrite
         sheet_dir = output_dir / "visual_contact_sheets"
@@ -362,7 +386,8 @@ def build(inventory, output_dir, config):
         sys.exit(f"Cannot write {error.filename}: {error.strerror}")
     errors, incomplete = 0, False
     for take in takes.values():
-        incomplete |= any("decode_error" in camera for camera in take["cameras"])
+        problems = {"decode_error", "texture_error", "sheet_error"}
+        incomplete |= any(problems & camera.keys() for camera in take["cameras"])
         for found in take["findings"]:
             sample = f"{take['take_id']}/{found['camera_id']}"
             print(f"{sample}: {found['type']} ({found['severity']})")
@@ -385,13 +410,19 @@ def main():
     command.add_argument("--labels-dir", type=Path, default="data/fault_labels/visual")
     # Where visual build wrote the report on the original videos
     command.add_argument("--source-output-dir", type=Path, default="outputs")
+    command.add_argument("--config", default="configs/visual.yaml")
     args = parser.parse_args()
     # Windows pipes may use a code page that cannot encode every video path
     sys.stdout.reconfigure(errors="backslashreplace")
 
     if args.command == "evaluate":
+        config = load_thresholds(args.config)
         evaluate_visual(
-            args.output_dir, args.labels_dir, args.source_output_dir, suggest_thresholds
+            args.output_dir,
+            args.labels_dir,
+            args.source_output_dir,
+            suggest_thresholds,
+            {name: config[name] for name in THRESHOLDS},
         )
     else:
         build(args.inventory, args.output_dir, args.config)

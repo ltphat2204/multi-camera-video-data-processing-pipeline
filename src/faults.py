@@ -24,7 +24,7 @@ LABEL_COLUMNS = ["take_id", "source_take_id", "camera_id", "fault_type"]
 LABEL_COLUMNS += ["level", "start_s", "end_s", "split"]
 # Microseconds: fine enough for the smallest drift, 1000 ppm, which is 33 us a frame
 TIMESCALE = 1_000_000
-VISUAL = ("blur", "underexposed", "overexposed", "occlusion")
+VISUAL_TYPES = ("blur", "underexposed", "overexposed", "occlusion")
 # Width of the soft edge of an occluding object, as a fraction of the frame
 SOFT_EDGE = 0.05
 
@@ -58,7 +58,7 @@ def valid_visual_case(case):
     if kind == "clean":
         return set(case) == {"type"}
     keys = {"type", "level"} | ({"kernel"} if kind == "blur" else set())
-    if kind not in VISUAL or set(case) != keys or type(level) is not int:
+    if kind not in VISUAL_TYPES or set(case) != keys or type(level) is not int:
         return False
     if kind == "blur" and case["kernel"] == "motion":
         # FFmpeg takes odd widths up to 49, and the half-size chroma needs 3
@@ -169,7 +169,7 @@ def plan_fault(case, times):
         return f"setpts=PTS+{level}/1000/TB", whole
     if kind == "drift":
         return f"setpts=PTS*(1+{level}/1000000)", whole
-    if kind in VISUAL:
+    if kind in VISUAL_TYPES:
         first = round(at * count)
         after = first + case["frames"]
         if first < 1 or after >= count:

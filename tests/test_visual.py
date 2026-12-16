@@ -5,6 +5,7 @@ import sys
 
 import cv2
 import pytest
+import yaml
 
 from test_frames import ROOT, make_video, run_build, write_inventory
 
@@ -40,6 +41,7 @@ def test_clean_video_passes_and_every_frame_is_scored(tmp_path):
     report = read_report(tmp_path)
     assert report["takes"][0]["cameras"][0].pop("usual_sharpness") > 0
     assert report == {
+        "thresholds": yaml.safe_load((ROOT / "configs/visual.yaml").read_bytes()),
         "takes": [
             {
                 "take_id": "take_a",
@@ -58,15 +60,24 @@ def test_clean_video_passes_and_every_frame_is_scored(tmp_path):
     ]
 
 
+def shade(color):
+    """geq expression of a flat color, with a faint checkerboard to have texture."""
+    level = {"black": 0, "gray": 128, "white": 255}.get(color)
+    level = int(color[-2:], 16) if level is None else level
+    # Black and white stay flat: they are frames without information
+    # At least 2 levels, or rounding in the codec takes the texture of dark frames away
+    contrast = 0 if level in (0, 255) else max(level / 10, 2)
+    return checker(contrast=contrast, level=level)
+
+
 def make_painted_video(path, *paints, rate=10):
     """Two seconds of mid gray; each paint (color, first, last) fills those frames."""
-    boxes = [
-        f"drawbox=color={color}:t=fill:enable='between(n,{first},{last})'"
-        for color, first, last in paints
-    ]
+    lum = shade("gray")
+    for color, first, last in paints:
+        lum = f"if(between(N,{first},{last}),{shade(color)},{lum})"
     command = ["ffmpeg", "-v", "error", "-f", "lavfi"]
     command += ["-i", f"color=gray:duration=2:size=320x240:rate={rate}"]
-    command += ["-vf", ",".join(boxes or ["null"]), "-c:v", "libx264"]
+    command += ["-vf", f"format=gray,geq=lum='{lum}'", "-c:v", "libx264", "-qp", "0"]
     command += ["-pix_fmt", "yuv420p", "-video_track_timescale", "1000", str(path)]
     subprocess.run(command, check=True)
     return path
@@ -142,7 +153,10 @@ def test_frames_without_information_are_errors(tmp_path, color, kind, ratio):
     assert result.stderr == ""
     verdict, findings = read_take(tmp_path)
     assert verdict == "fail"
-    assert intervals(findings) == [(kind, "error", 0.3, 0.6)]
+    assert intervals(findings) == [
+        (kind, "error", 0.3, 0.6),
+        ("blur", "suspicion", 0.3, 0.6),
+    ]
     assert float(read_scores(tmp_path)[4][ratio]) == 1.0
 
 
@@ -430,14 +444,81 @@ def test_sharp_pictures_are_not_blur(tmp_path, lum, filters):
     assert "blur" not in [finding["type"] for finding in findings]
 
 
-def test_video_without_texture_has_no_sharpness(tmp_path):
-    video = make_painted_video(tmp_path / "cam01.mp4")
+@pytest.mark.parametrize(
+    ("lum", "expected"),
+    # Flat mid gray has nothing to report; flat black is still certainly lost
+    [("128", None), ("0", "fail")],
+    ids=["gray", "black"],
+)
+def test_video_without_texture_never_passes(tmp_path, lum, expected):
+    video = make_textured_video(tmp_path / "cam01.mp4", lum=lum)
 
-    build_visual(tmp_path, video)
+    result = build_visual(tmp_path, video)
 
+    assert result.returncode == 1
+    assert result.stderr == ""
     [camera] = read_report(tmp_path)["takes"][0]["cameras"]
-    assert (camera["verdict"], camera["usual_sharpness"]) == ("pass", 0)
+    assert (camera["verdict"], camera["usual_sharpness"]) == (expected, 0)
+    assert "texture" in camera["texture_error"]
+    assert "take_a/cam01: texture_error:" in result.stdout
     assert {row["sharpness"] for row in read_scores(tmp_path)} == {""}
+
+
+@pytest.mark.parametrize(
+    "second_pass",
+    [
+        "raise av.error.InvalidDataError(1, 'broken')",
+        "raise OSError(5, 'input/output error')",
+        # Ends before the frames of the finding
+        "yield from itertools.islice(decode(uri), 4)",
+    ],
+    ids=["av error", "io error", "fewer frames"],
+)
+def test_failing_contact_sheet_pass_is_recorded_and_the_rest_is_written(
+    tmp_path, second_pass
+):
+    write_inventory(
+        tmp_path,
+        cam01=make_painted_video(tmp_path / "cam01.mp4", ("0x141414", 3, 5)),
+        cam02=make_painted_video(tmp_path / "cam02.mp4"),
+    )
+    run_build(tmp_path)
+    # The real command, with only the decoder of the contact sheet replaced
+    code = f"""
+import itertools, av
+from src import contact_sheet, visual
+
+decode = contact_sheet.decode_frames
+
+def broken(uri):
+    if "cam01" in uri:
+        {second_pass}
+    else:
+        yield from decode(uri)
+
+contact_sheet.decode_frames = broken
+visual.main()
+"""
+
+    result = subprocess.run(
+        [sys.executable, "-c", code, "build"]
+        + ["--inventory", str(tmp_path / "inventory.csv")]
+        + ["--output-dir", str(tmp_path / "results")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 1
+    assert result.stderr == ""
+    [take] = read_report(tmp_path)["takes"]
+    broken, good = take["cameras"]
+    assert broken["verdict"] == "review" and broken["sheet_error"]
+    assert good["verdict"] == "pass" and "sheet_error" not in good
+    assert [f["type"] for f in take["findings"]] == ["underexposed"]
+    assert len(read_scores(tmp_path)) == 40
+    assert "take_a/cam01: sheet_error:" in result.stdout
+    assert not sheet_path(tmp_path).exists()
 
 
 def test_covered_part_of_the_picture_is_an_occlusion_suspicion(tmp_path):
