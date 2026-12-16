@@ -8,6 +8,7 @@ from pathlib import Path
 import av
 
 from src.check import load_entries
+from src.contact_sheet import ContactSheet, finding_cells
 from src.decoder import decode_frames
 from src.freeze import finding, float_or_none
 from src.inventory import load_inventory
@@ -139,7 +140,7 @@ def build(inventory, output_dir, config):
     # A sample can be bad in ways a second decode does not show, such as corrupt frames
     bad = load_entries(output_dir / "frames_report.json", dict, "errors")
 
-    takes, table = {}, []
+    takes, table, sheets = {}, [], {}
     for row in rows:
         take_id, camera = row["take_id"], row["camera_id"]
         take = takes.setdefault(
@@ -166,6 +167,8 @@ def build(inventory, output_dir, config):
             print(f"{take_id}/{camera}: decode_error: {error}")
         take["cameras"].append(summary)
         take["findings"] += found
+        sheet = sheets.setdefault(take_id, ContactSheet())
+        sheet.cells += finding_cells(row["uri"], times, found)
 
     scores_path = output_dir / "visual_scores.csv"
     report_path = output_dir / "visual_report.json"
@@ -179,6 +182,17 @@ def build(inventory, output_dir, config):
             + "\n",
             encoding="utf-8",
         )
+        # Not the directory of the frames build sheets, which this must not overwrite
+        sheet_dir = output_dir / "visual_contact_sheets"
+        sheet_dir.mkdir(exist_ok=True)
+        for take_id, sheet in sheets.items():
+            path = sheet_dir / f"{take_id}.jpg"
+            # One finding per row. shortcut: a JPEG side ends at 65,535 pixels, so
+            # 315 findings in a take; wrap into more columns if a take gets near that
+            if content := sheet.encode(columns=3):
+                path.write_bytes(content)
+            else:  # One from an earlier run would show findings that are gone
+                path.unlink(missing_ok=True)
     except OSError as error:
         sys.exit(f"Cannot write {error.filename}: {error.strerror}")
     errors, incomplete = 0, False
