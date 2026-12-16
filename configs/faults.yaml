@@ -1,0 +1,19 @@
+# Cases that `faults build` makes from every take of the subset: one fault in one camera.
+# level is in frames, except ms for offset and ppm for drift.
+# at is where the fault starts, as a fraction of the video, or which end is missing.
+threshold_take: cmu_bike08_5  # its cases choose thresholds, the others evaluate
+cases:
+  - {type: missing_camera, camera: cam01}
+  - {type: frame_gap, level: 1, at: 0.5, camera: cam02}
+  - {type: frame_gap, level: 5, at: 0.5, camera: cam03}
+  - {type: frame_gap, level: 15, at: 0.5, camera: cam01}
+  - {type: freeze, level: 1, at: 0.5, camera: cam02}
+  - {type: freeze, level: 5, at: 0.5, camera: cam03}
+  - {type: freeze, level: 15, at: 0.5, camera: cam01}
+  - {type: offset, level: 10, camera: cam02}
+  - {type: offset, level: 100, camera: cam01}
+  - {type: drift, level: 1000, camera: cam03}
+  - {type: drift, level: 5000, camera: cam02}
+  - {type: missing_coverage, level: 10, at: start, camera: cam03}
+  - {type: missing_coverage, level: 10, at: end, camera: cam01}
+  - {type: clean}
