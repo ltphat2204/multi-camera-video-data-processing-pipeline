@@ -4,7 +4,7 @@ import gzip
 import hashlib
 import json
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from src.smoke import check_video, load_config, require_tools
 
@@ -52,11 +52,9 @@ def load_source(source):
         sys.exit(f"Cannot read {path}: {error!r}")
 
 
-def build(config_path, output):
-    source, selection = load_subset(config_path)
+def verified_videos(source, selection):
+    """Yield (take, camera, video, digests) once the video matches the source MD5."""
     takes, source_md5 = load_source(source)
-
-    rows = []
     for take_id, cameras in selection.items():
         take = takes.get(take_id)
         if take is None:
@@ -71,7 +69,8 @@ def build(config_path, output):
             if len(streams) > 1:
                 sys.exit(f"{sample} has {len(streams)} streams, expected one")
             [stream] = streams.values()
-            path = f"{take['root_dir']}/{stream['relative_path']}"
+            relative = PurePosixPath(stream["relative_path"])
+            path = f"{take['root_dir']}/{relative}"
             if path not in source_md5:
                 sys.exit(f"{sample}: {path} is not in the source manifest")
             video = source / path
@@ -83,7 +82,15 @@ def build(config_path, output):
                 sys.exit(
                     f"{sample}: MD5 of {video.as_posix()} differs from the source manifest"
                 )
-            rows.append([take_id, camera_id, video.as_posix(), sha256])
+            yield take_id, camera_id, video, sha256
+
+
+def build(config_path, output):
+    source, selection = load_subset(config_path)
+    rows = [
+        [take_id, camera_id, video.as_posix(), sha256]
+        for take_id, camera_id, video, sha256 in verified_videos(source, selection)
+    ]
 
     with open(output, "w", encoding="utf-8", newline="") as file:
         writer = csv.writer(file, lineterminator="\n")

@@ -62,6 +62,14 @@ Chạy từ gốc repo, sau khi [cài đặt](../README.md#cài-đặt).
    uv run python -m src.inventory check
    ```
 
+5. Tải timesync để `temporal build` báo lệch [thời điểm ghi](../GLOSSARY.md). Bỏ qua bước này thì lệnh vẫn chạy, để trống `capture_delta_s`:
+
+   ```
+   uvx lab22@0.1.4 download egoexo4d -o data/raw/egoexo4d --parts captures --no-metadata --uids cmu_bike02_4 cmu_bike08_5 georgiatech_covid_14_7
+   ```
+
+   Lần tải này kèm `post_surveys.csv` (khảo sát người tham gia); pipeline không đọc file đó. Số liệu timesync là dữ liệu nguồn: chỉ giữ trên máy, không đưa vào repo, issue hay PR.
+
 ## Inventory và báo cáo
 
 `inventory.csv` có một dòng cho mỗi mẫu: `take_id`, `camera_id`, `uri` (tính từ gốc repo), `sha256`.
@@ -80,4 +88,4 @@ Báo cáo ghi số mẫu hợp lệ, số mẫu lỗi và các take còn dưới
 - `data/faults/`: bản sao video đã chèn lỗi.
 - `data/fault_labels/`: nhãn của các lỗi đó. QA không được đọc thư mục này.
 
-Hai thư mục lỗi được tạo khi milestone M02 và M03 cần.
+Hai thư mục lỗi được tạo khi milestone M02 và M03 cần; M02 tạo chúng bằng `uv run python -m src.faults build`.
