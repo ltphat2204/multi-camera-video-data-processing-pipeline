@@ -52,11 +52,8 @@ def load_source(source):
         sys.exit(f"Cannot read {path}: {error!r}")
 
 
-def verified_videos(source, selection, variant=""):
-    """Yield (take, camera, video, digests) once the video matches the source MD5.
-
-    variant is a directory beside the frame-aligned video that holds another copy of it.
-    """
+def verified_videos(source, selection):
+    """Yield (take, camera, video, digests) once the video matches the source MD5."""
     takes, source_md5 = load_source(source)
     for take_id, cameras in selection.items():
         take = takes.get(take_id)
@@ -73,7 +70,7 @@ def verified_videos(source, selection, variant=""):
                 sys.exit(f"{sample} has {len(streams)} streams, expected one")
             [stream] = streams.values()
             relative = PurePosixPath(stream["relative_path"])
-            path = f"{take['root_dir']}/{relative.parent / variant / relative.name}"
+            path = f"{take['root_dir']}/{relative}"
             if path not in source_md5:
                 sys.exit(f"{sample}: {path} is not in the source manifest")
             video = source / path

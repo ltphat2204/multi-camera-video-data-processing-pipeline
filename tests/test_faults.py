@@ -35,7 +35,7 @@ def make_source(tmp_path):
     for take in TAKES:
         videos = {}
         for number, camera in enumerate(CAMERAS):
-            relative = f"frame_aligned_videos/downscaled/448/{camera}.mp4"
+            relative = f"frame_aligned_videos/{camera}.mp4"
             video = source / "takes" / take / relative
             video.parent.mkdir(parents=True, exist_ok=True)
             # testsrc2 draws a clock, so no two frames are alike
@@ -167,7 +167,7 @@ def test_videos_carry_exactly_the_labelled_fault(built):
                 image.astype(np.int16)
                 for _, image in decode(
                     built / f"source/takes/{TAKES[0]}/frame_aligned_videos"
-                    f"/downscaled/448/{camera}.mp4"
+                    f"/{camera}.mp4"
                 )
             ]
         )
@@ -246,7 +246,7 @@ def assert_refused(tmp_path, result, *expected):
 
 def test_source_that_differs_from_its_md5_creates_nothing(tmp_path):
     make_source(tmp_path)
-    relative = "cmu_bike08_5/frame_aligned_videos/downscaled/448/cam03.mp4"
+    relative = "cmu_bike08_5/frame_aligned_videos/cam03.mp4"
     with (tmp_path / "source/takes" / relative).open("ab") as file:
         file.write(b"x")
 

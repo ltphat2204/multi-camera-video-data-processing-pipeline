@@ -175,7 +175,7 @@ Có phát hiện mức `error` hoặc mẫu có `decode_error` (xem bên dưới
 | `timestamp_s` | Như Manifest frame; trống nếu thiếu PTS |
 | `mean_abs_diff` | Chênh lệch với frame liền trước, tính bằng mức xám 0–255; trống ở frame đầu của mẫu |
 
-Tạo tập đối chứng có lỗi biết trước từ bản 448px của tập con, theo [`configs/faults.yaml`](configs/faults.yaml):
+Tạo tập đối chứng có lỗi biết trước từ video 4K gốc của tập con, theo [`configs/faults.yaml`](configs/faults.yaml):
 
 ```
 uv run python -m src.faults build

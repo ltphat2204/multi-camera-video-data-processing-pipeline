@@ -160,9 +160,7 @@ def build(config_path, subset_path, output_dir, labels_dir):
     # Verify, read and plan everything first, so that a failure creates nothing
     videos = {
         (take_id, camera_id): video
-        for take_id, camera_id, video, _ in verified_videos(
-            source, selection, "downscaled/448"
-        )
+        for take_id, camera_id, video, _ in verified_videos(source, selection)
     }
     times = {sample: read_times(video) for sample, video in videos.items()}
     plans = {}
