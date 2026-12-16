@@ -1,0 +1,277 @@
+import csv
+import json
+import subprocess
+import sys
+
+import pytest
+from test_frames import ROOT, make_video, run_build, write_inventory
+
+COLUMNS = [
+    "take_id", "reference_camera_id", "reference_frame_index",
+    "reference_timestamp_s", "camera_id", "frame_index", "timestamp_s",
+    "delta_s", "status",
+]  # fmt: skip
+
+
+def run_temporal(tmp_path):
+    return subprocess.run(
+        [sys.executable, "-m", "src.temporal", "build"]
+        + ["--inventory", str(tmp_path / "inventory.csv")]
+        + ["--output-dir", str(tmp_path / "results")],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+
+
+def read_alignment(tmp_path):
+    path = tmp_path / "results/alignment.csv"
+    with path.open(encoding="utf-8", newline="") as file:
+        return list(csv.DictReader(file))
+
+
+def read_report(tmp_path):
+    return json.loads((tmp_path / "results/temporal_report.json").read_bytes())
+
+
+def test_clean_cameras_are_matched_frame_by_frame(tmp_path):
+    video = make_video(tmp_path / "video.mp4")
+    write_inventory(tmp_path, cam02=video, cam01=video, cam03=video)
+    run_build(tmp_path)
+
+    result = run_temporal(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    rows = read_alignment(tmp_path)
+    assert list(rows[0]) == COLUMNS
+    # The reference is the first camera of the inventory, not of the alphabet
+    assert [list(row.values()) for row in rows[:2]] == [
+        ["take_a", "cam02", "0", "0.0", camera, "0", "0.0", "0.0", "matched"]
+        for camera in ("cam01", "cam03")
+    ]
+    assert [
+        (row["reference_frame_index"], row["camera_id"], row["frame_index"])
+        for row in rows
+    ] == [
+        (str(index), camera, str(index))
+        for index in range(10)
+        for camera in ("cam01", "cam03")
+    ]
+    assert {row["status"] for row in rows} == {"matched"}
+    [take] = read_report(tmp_path)["takes"]
+    assert take == {
+        "take_id": "take_a",
+        "reference_camera_id": "cam02",
+        "tolerance_s": 0.05,
+        "cameras": [
+            {
+                "camera_id": camera,
+                "frames": 10,
+                "matched_frames": 10,
+                "matched_ratio": 1.0,
+                "coverage": {"start_s": 0.0, "end_s": 0.9},
+                "delta_s": None
+                if camera == "cam02"
+                else {"first": 0.0, "last": 0.0, "median": 0.0, "max_abs": 0.0},
+            }
+            for camera in ("cam02", "cam01", "cam03")
+        ],
+        "findings": [],
+    }
+
+
+def edit_lines(path, change):
+    lines = path.read_text(encoding="utf-8").splitlines()
+    path.write_text("\n".join(change(lines)) + "\n", encoding="utf-8")
+
+
+def test_missing_first_camera_is_reported_and_every_take_is_processed(tmp_path):
+    video = make_video(tmp_path / "video.mp4")
+    gone = make_video(tmp_path / "gone.mp4")
+    write_inventory(tmp_path, cam01=gone, cam02=video, cam03=video, extra=video)
+    gone.unlink()
+    inventory = tmp_path / "inventory.csv"
+    # A second take, listed after the broken one
+    edit_lines(
+        inventory,
+        lambda lines: lines + [lines[2].replace("take_a,", "take_b,")],
+    )
+    run_build(tmp_path)
+    # Dropped after the frames build: in the frame manifest but not in the inventory
+    edit_lines(inventory, lambda lines: [x for x in lines if ",extra," not in x])
+
+    result = run_temporal(tmp_path)
+
+    assert result.returncode == 1
+    assert result.stderr == ""
+    assert "take_a/cam01: missing_camera" in result.stdout
+    first, second = read_report(tmp_path)["takes"]
+    assert first["reference_camera_id"] == "cam02"
+    assert [camera["camera_id"] for camera in first["cameras"]] == [
+        "cam01", "cam02", "cam03"
+    ]  # fmt: skip
+    assert first["cameras"][0] == {
+        "camera_id": "cam01",
+        "frames": 0,
+        "matched_frames": 0,
+        "matched_ratio": 0.0,
+        "coverage": None,
+        "delta_s": None,
+    }
+    assert first["findings"] == [
+        {
+            "camera_id": "cam01",
+            "type": "missing_camera",
+            "severity": "error",
+            "start_s": 0.0,
+            "end_s": 0.9,
+            "value": None,
+        }
+    ]
+    assert (second["take_id"], second["findings"]) == ("take_b", [])
+    rows = read_alignment(tmp_path)
+    missing = [row for row in rows if row["camera_id"] == "cam01"]
+    assert [row["reference_frame_index"] for row in missing] == list("0123456789")
+    assert {(row["frame_index"], row["status"]) for row in missing} == {
+        ("", "unmatched")
+    }
+    assert "extra" not in {row["camera_id"] for row in rows}
+
+
+@pytest.mark.parametrize(
+    ("rate", "tolerance", "matches", "delta"),
+    # 80 ms late: under half a period at 5 fps, two whole frames at 25 fps
+    [(5, 0.1, [(n, n) for n in range(5)], 0.08),
+     (25, 0.02, [(n + 2, n) for n in range(23)], 0.0)],
+)  # fmt: skip
+def test_tolerance_follows_the_frame_rate(tmp_path, rate, tolerance, matches, delta):
+    fps = ["-vf", f"fps={rate}"]
+    write_inventory(
+        tmp_path,
+        cam01=make_video(tmp_path / "cam01.mp4", *fps),
+        cam02=make_video(tmp_path / "cam02.mp4", *fps, "-output_ts_offset", "0.08"),
+    )
+    run_build(tmp_path)
+
+    result = run_temporal(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    [take] = read_report(tmp_path)["takes"]
+    assert take["tolerance_s"] == tolerance
+    rows = read_alignment(tmp_path)
+    matched = [row for row in rows if row["status"] == "matched"]
+    assert [
+        (int(row["reference_frame_index"]), int(row["frame_index"])) for row in matched
+    ] == matches
+    assert {float(row["delta_s"]) for row in matched} == {delta}
+    # Timestamps are not shifted to a common start
+    assert matched[0]["timestamp_s"] != "0.0"
+    # Every frame of either camera is in exactly one row
+    for column in ("reference_frame_index", "frame_index"):
+        listed = [int(row[column]) for row in rows if row[column]]
+        assert sorted(listed) == list(range(rate))
+
+
+def test_each_frame_is_matched_once(tmp_path):
+    write_inventory(
+        tmp_path,
+        cam01=make_video(tmp_path / "cam01.mp4"),
+        cam02=make_video(tmp_path / "cam02.mp4", "-vf", "fps=20"),
+    )
+    run_build(tmp_path)
+
+    result = run_temporal(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    rows = read_alignment(tmp_path)
+    assert [row["frame_index"] for row in rows if row["status"] == "matched"] == [
+        str(index) for index in range(0, 20, 2)
+    ]
+    alone = [row for row in rows if row["status"] == "unmatched"]
+    assert [(row["reference_frame_index"], row["frame_index"]) for row in alone] == [
+        ("", str(index)) for index in range(1, 20, 2)
+    ]
+
+
+def test_frames_without_pts_are_listed_but_not_matched(tmp_path):
+    video = make_video(tmp_path / "video.mp4")
+    write_inventory(tmp_path, cam01=video, cam02=video, cam03=video)
+    run_build(tmp_path)
+
+    def blank(lines):
+        for index, line in enumerate(lines):
+            cells = line.split(",")
+            if (cells[1], cells[4]) in (("cam01", "2"), ("cam02", "5")):
+                cells[5] = cells[7] = ""
+                lines[index] = ",".join(cells)
+        return lines
+
+    edit_lines(tmp_path / "results/frames.csv", blank)
+
+    result = run_temporal(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    alone = [
+        list(row.values())[2:-1]
+        for row in read_alignment(tmp_path)
+        if row["status"] == "unmatched"
+    ]
+    assert alone == [
+        ["2", "", "cam02", "", "", ""],
+        ["2", "", "cam03", "", "", ""],
+        ["5", "0.5", "cam02", "", "", ""],
+        ["", "", "cam02", "2", "0.2", ""],
+        ["", "", "cam02", "5", "", ""],
+        ["", "", "cam03", "2", "0.2", ""],
+    ]
+    [take] = read_report(tmp_path)["takes"]
+    assert [
+        (camera["frames"], camera["matched_frames"]) for camera in take["cameras"]
+    ] == [(10, 9), (10, 8), (10, 9)]
+
+
+def test_camera_with_no_pts_at_all_is_missing(tmp_path):
+    write_inventory(
+        tmp_path,
+        cam01=make_video(tmp_path / "cam01.h264"),
+        cam02=make_video(tmp_path / "cam02.mp4"),
+    )
+    run_build(tmp_path)
+
+    result = run_temporal(tmp_path)
+
+    assert result.returncode == 1
+    [take] = read_report(tmp_path)["takes"]
+    assert take["reference_camera_id"] == "cam02"
+    assert [finding["camera_id"] for finding in take["findings"]] == ["cam01"]
+    rows = read_alignment(tmp_path)
+    own = [row["frame_index"] for row in rows if row["frame_index"]]
+    assert own == list("0123456789")
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        None,
+        "take_id,camera_id\ntake_a,cam01\n",
+        "HEADERtake_a,cam01,a.mp4,0,0,0.5,1/1000,0.0\n",
+        "HEADERtake_a,cam01,a.mp4,0,0,0,1/0,0.0\n",
+        "HEADERtake_a,cam01,a.mp4,0,0,0,,0.0\n",
+    ],
+)
+def test_missing_or_malformed_frame_manifest_stops_the_build(tmp_path, content):
+    write_inventory(tmp_path, cam01=make_video(tmp_path / "cam01.mp4"))
+    run_build(tmp_path)
+    path = tmp_path / "results/frames.csv"
+    if content is None:
+        path.unlink()
+    else:
+        header = path.read_text(encoding="utf-8").splitlines()[0] + "\n"
+        path.write_text(content.replace("HEADER", header))
+
+    result = run_temporal(tmp_path)
+
+    assert result.returncode == 1
+    [error] = result.stderr.splitlines()
+    assert "frames.csv" in error
+    assert not (tmp_path / "results/temporal_report.json").exists()

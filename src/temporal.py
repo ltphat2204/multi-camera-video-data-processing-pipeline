@@ -1,0 +1,208 @@
+import argparse
+import csv
+import json
+import statistics
+import sys
+from bisect import bisect_left, bisect_right
+from fractions import Fraction
+from itertools import pairwise
+from pathlib import Path
+
+from src.check import load_frames
+from src.frames import COLUMNS as FRAME_COLUMNS
+from src.inventory import load_inventory
+
+COLUMNS = ["take_id", "reference_camera_id", "reference_frame_index"]
+COLUMNS += ["reference_timestamp_s", "camera_id", "frame_index", "timestamp_s"]
+COLUMNS += ["delta_s", "status"]
+
+
+def load_times(path):
+    """Return (frame_index, exact time or None) of every frame of each sample."""
+    samples = {}
+    for sample, rows in load_frames(path, FRAME_COLUMNS).items():
+        try:
+            samples[sample] = [
+                (
+                    int(row["frame_index"]),
+                    int(row["pts"]) * Fraction(row["time_base"])
+                    if row["pts"]
+                    else None,
+                )
+                for row in rows
+            ]
+        except (ValueError, ZeroDivisionError) as error:
+            sys.exit(f"Invalid {path}: time_base of {'/'.join(sample)}: {error}")
+    return samples
+
+
+def match(reference, other, tolerance):
+    """Pair each reference frame with at most one frame of the other camera, nearest first.
+
+    Both are lists of (frame_index, time). Returns {position in reference: position in other}.
+    """
+    order = sorted((time, j) for j, (_, time) in enumerate(other) if time is not None)
+    times = [time for time, _ in order]
+    candidates = []
+    for i, (_, time) in enumerate(reference):
+        if time is None:
+            continue
+        first = bisect_left(times, time - tolerance)
+        for near, j in order[first : bisect_right(times, time + tolerance)]:
+            candidates.append((abs(near - time), i, j))
+    pairs, used = {}, set()
+    for _, i, j in sorted(candidates):
+        if i not in pairs and j not in used:
+            pairs[i] = j
+            used.add(j)
+    return pairs
+
+
+def text(time):
+    return None if time is None else float(time)
+
+
+def compare_take(take_id, cameras):
+    """Return the alignment rows and the report of one take.
+
+    cameras maps each camera of the inventory, in its order, to its frames.
+    """
+    timed = {
+        camera: sorted(time for _, time in frames if time is not None)
+        for camera, frames in cameras.items()
+    }
+    reference = next((camera for camera in cameras if timed[camera]), None)
+    reference_frames = cameras.get(reference, [])
+    steps = [later - time for time, later in pairwise(timed.get(reference, []))]
+    tolerance = statistics.median(steps) / 2 if steps else Fraction()
+
+    others = [camera for camera in cameras if camera != reference]
+    pairs = {
+        camera: match(reference_frames, cameras[camera], tolerance) for camera in others
+    }
+    rows = []
+    for i, (index, time) in enumerate(reference_frames):
+        for camera in others:
+            row = [take_id, reference, index, text(time), camera]
+            if i in pairs[camera]:
+                other_index, other_time = cameras[camera][pairs[camera][i]]
+                row += [other_index, float(other_time), float(other_time - time)]
+                rows.append([*row, "matched"])
+            else:
+                rows.append([*row, None, None, None, "unmatched"])
+    for camera in others:
+        used = set(pairs[camera].values())
+        rows += [
+            [take_id, reference, None, None, camera, index, text(time), None]
+            + ["unmatched"]
+            for j, (index, time) in enumerate(cameras[camera])
+            if j not in used
+        ]
+
+    summaries, findings = [], []
+    for camera, frames in cameras.items():
+        deltas, delta_s = [], None
+        if camera == reference:
+            # A reference frame counts when any other camera has its counterpart
+            matched = len(set().union(*pairs.values()))
+        else:
+            matched = len(pairs[camera])
+            deltas = [
+                float(frames[j][1] - reference_frames[i][1])
+                for i, j in sorted(pairs[camera].items())
+            ]
+        if deltas:
+            delta_s = {
+                "first": deltas[0],
+                "last": deltas[-1],
+                "median": statistics.median(deltas),
+                "max_abs": max(map(abs, deltas)),
+            }
+        times = timed[camera]
+        summaries.append(
+            {
+                "camera_id": camera,
+                "frames": len(frames),
+                "matched_frames": matched,
+                "matched_ratio": matched / len(frames) if frames else 0.0,
+                "coverage": {"start_s": float(times[0]), "end_s": float(times[-1])}
+                if times
+                else None,
+                "delta_s": delta_s,
+            }
+        )
+        if not times:
+            span = timed.get(reference)
+            findings.append(
+                {
+                    "camera_id": camera,
+                    "type": "missing_camera",
+                    "severity": "error",
+                    "start_s": float(span[0]) if span else None,
+                    "end_s": float(span[-1]) if span else None,
+                    "value": None,
+                }
+            )
+    report = {
+        "take_id": take_id,
+        "reference_camera_id": reference,
+        "tolerance_s": float(tolerance),
+        "cameras": summaries,
+        "findings": findings,
+    }
+    return rows, report
+
+
+def build(inventory, output_dir):
+    takes = {}
+    for row in load_inventory(inventory):
+        takes.setdefault(row["take_id"], []).append(row["camera_id"])
+    samples = load_times(output_dir / "frames.csv")
+
+    rows, reports = [], []
+    for take_id, cameras in takes.items():
+        take_rows, report = compare_take(
+            take_id, {camera: samples.get((take_id, camera), []) for camera in cameras}
+        )
+        rows += take_rows
+        reports.append(report)
+
+    alignment = output_dir / "alignment.csv"
+    report_path = output_dir / "temporal_report.json"
+    try:
+        with open(alignment, "w", encoding="utf-8", newline="") as file:
+            csv.writer(file, lineterminator="\n").writerows([COLUMNS, *rows])
+        report_path.write_text(
+            json.dumps({"takes": reports}, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+        )
+    except OSError as error:
+        sys.exit(f"Cannot write {error.filename}: {error.strerror}")
+
+    errors = 0
+    for report in reports:
+        for finding in report["findings"]:
+            sample = f"{report['take_id']}/{finding['camera_id']}"
+            print(f"{sample}: {finding['type']} ({finding['severity']})")
+            errors += finding["severity"] == "error"
+    print(f"{alignment}: {len(rows)} rows")
+    print(f"{report_path}: {len(reports)} takes, {errors} errors")
+    if errors:
+        sys.exit(1)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    commands = parser.add_subparsers(dest="command", required=True)
+    command = commands.add_parser("build", help="match the frames of each take")
+    command.add_argument("--inventory", default="data/inventory.csv")
+    command.add_argument("--output-dir", type=Path, default="outputs")
+    args = parser.parse_args()
+    # Windows pipes may use a code page that cannot encode every video path
+    sys.stdout.reconfigure(errors="backslashreplace")
+
+    build(args.inventory, args.output_dir)
+
+
+if __name__ == "__main__":
+    main()
