@@ -13,11 +13,11 @@ COLUMNS = [
 ]  # fmt: skip
 
 
-def run_temporal(tmp_path):
+def run_temporal(tmp_path, *options):
     return subprocess.run(
         [sys.executable, "-m", "src.temporal", "build"]
         + ["--inventory", str(tmp_path / "inventory.csv")]
-        + ["--output-dir", str(tmp_path / "results")],
+        + ["--output-dir", str(tmp_path / "results"), *options],
         cwd=ROOT,
         capture_output=True,
         text=True,

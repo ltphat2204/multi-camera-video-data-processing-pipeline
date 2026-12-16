@@ -129,6 +129,20 @@ Frame thiếu PTS không được ghép nhưng vẫn có dòng `unmatched`, vớ
 
 Có phát hiện mức `error` thì lệnh vẫn xử lý hết mọi take, ghi đủ kết quả rồi trả exit 1. Inventory hoặc Manifest frame thiếu hay sai cấu trúc thì dừng ngay với exit 1.
 
+`temporal build` cũng giải mã một lượt từng mẫu có trong Manifest frame để tìm đứng hình (`freeze`). Frame xám được thu nhỏ về 160×90, rồi so trung bình chênh lệch tuyệt đối với frame liền trước. Frame là frame lặp khi chênh lệch dưới `freeze_threshold` trong [`configs/temporal.yaml`](configs/temporal.yaml) (chọn file khác bằng `--config`) và PTS vẫn tăng. Giá trị hiện tại là **tạm thời** cho đến khi được chọn trên tập đối chứng.
+
+- Các frame lặp liền nhau gộp thành một phát hiện mức `suspicion`, vì cảnh tĩnh thật cũng có thể như vậy. Chỉ có nghi vấn thì exit 0.
+- Khoảng là nửa mở `[start_s, end_s)`: từ frame lặp đầu tiên đến frame khác tiếp theo; không có frame đó thì kết thúc sau frame lặp cuối một bước timestamp. `value` là số frame lặp.
+- Mẫu không giải mã được hết (file mất, hỏng giữa chừng, hoặc số frame khác Manifest frame) được ghi `decode_error` ở mục camera trong báo cáo. Lệnh vẫn kiểm tra phần đã đọc và các mẫu còn lại; lỗi này không đổi exit code. Lệnh không kiểm tra lại checksum của video.
+
+`outputs/frame_diffs.csv` giữ chênh lệch từng frame, để chọn ngưỡng mà không phải giải mã lại. Mỗi frame đã giải mã có trong Manifest frame là một dòng, theo thứ tự inventory rồi `frame_index`:
+
+| Cột | Ý nghĩa |
+| --- | --- |
+| `take_id`, `camera_id`, `frame_index` | Frame trong Manifest frame |
+| `timestamp_s` | Như Manifest frame; trống nếu thiếu PTS |
+| `mean_abs_diff` | Chênh lệch với frame liền trước, tính bằng mức xám 0–255; trống ở frame đầu của mẫu |
+
 Chạy test (không cần dữ liệu Ego-Exo4D):
 
 ```
