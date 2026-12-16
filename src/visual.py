@@ -9,10 +9,10 @@ import av
 import cv2
 import numpy as np
 
-from src.check import load_entries
+from src.check import load_entries, read_csv
 from src.contact_sheet import ContactSheet, finding_cells
 from src.decoder import decode_frames
-from src.evaluate import evaluate_visual
+from src.evaluate import evaluate_visual, score_visual
 from src.freeze import finding, float_or_none
 from src.inventory import load_inventory
 from src.smoke import load_config
@@ -190,6 +190,101 @@ def texture_findings(camera, times, scores, thresholds):
     ) + interval_findings(camera, "occlusion", times, covered, occlusion, max)
 
 
+# Each threshold with its finding type and the decimals of the scores tried as its limits.
+# Occlusion is last: it leaves out the frames the blur and overexposure thresholds flag.
+# shortcut: values closer than this are not told apart, so that thousands of frames do not
+# make thousands of candidates; add a decimal if a best range ever gets that narrow
+SUGGESTED = [
+    ("underexposed_threshold", "underexposed", "brightness", 0, exposure_findings),
+    ("overexposed_threshold", "overexposed", "brightness", 0, exposure_findings),
+    ("blur_threshold", "blur", "sharpness", 2, texture_findings),
+    ("occlusion_threshold", "occlusion", "occlusion", 4, texture_findings),
+]
+
+
+def load_scores(path):
+    """Return the times and the frame scores of each sample of visual_scores.csv."""
+
+    def parse(row):
+        # Back to the exact time: rounding must not move a gap across the merge limit
+        time = row["timestamp_s"]
+        time = Fraction(float(time)).limit_denominator(1_000_000) if time else None
+        score = {column: float_or_none(row[column] or None) for column in SCORES}
+        return (row["take_id"], row["camera_id"]), time, score
+
+    samples = {}
+    for sample, time, score in read_csv(path, COLUMNS, parse):
+        times, scores = samples.setdefault(sample, ([], []))
+        times.append(time)
+        scores.append(score)
+    return samples
+
+
+def suggest_thresholds(path, labels, qr):
+    """Return for each threshold the value with the best F1 on the threshold set, or None.
+
+    The value is the middle of the widest range of values that share the best F1.
+    """
+    cases = [label for label in labels if label["split"] == "threshold"]
+    wanted = {label["take_id"] for label in cases}
+    samples = {
+        sample: found
+        for sample, found in load_scores(path).items()
+        if sample[0] in wanted
+    }
+
+    def counts(kind, find, thresholds):
+        findings = {take_id: [] for take_id in wanted}
+        for (take_id, camera), (times, scores) in samples.items():
+            findings[take_id] += find(camera, times, scores, thresholds)
+        return score_visual(cases, findings, qr)[0]["threshold"][kind]
+
+    # Limits that flag nothing, for the types a candidate is not about
+    off = {
+        "underexposed_threshold": 0,
+        "overexposed_threshold": 255,
+        "blur_threshold": 0,
+        "occlusion_threshold": 1,
+    }
+    proposals = {}
+    for name, kind, column, decimals, find in SUGGESTED:
+        thresholds = dict(off)
+        if kind == "occlusion":
+            needed = ("blur_threshold", "overexposed_threshold")
+            if not all(proposals[other] for other in needed):
+                proposals[name] = None
+                continue
+            thresholds |= {other: proposals[other]["value"] for other in needed}
+        observed = {
+            round(score[column], decimals)
+            for _, scores in samples.values()
+            for score in scores
+            if score[column] is not None
+        }
+        upper = THRESHOLDS[name]
+        limits = sorted({0, upper} | {value for value in observed if 0 < value < upper})
+        # Between two neighbouring scores every value flags the same frames
+        best, ranges, joined = 0, [], False
+        for low, high in zip(limits, limits[1:]):
+            found = counts(kind, find, thresholds | {name: (low + high) / 2})
+            f1 = found["f1"] if found["tp"] else 0
+            if f1 > best:
+                best, ranges, joined = f1, [], False
+            if best and f1 == best:
+                if joined:
+                    ranges[-1][1] = high
+                else:
+                    ranges.append([low, high])
+            joined = f1 == best
+        proposals[name] = None
+        if ranges:
+            low, high = max(ranges, key=lambda found: found[1] - found[0])
+            value = round((low + high) / 2, 6)
+            found = counts(kind, find, thresholds | {name: value})
+            proposals[name] = {"value": value} | found
+    return proposals
+
+
 def verdict(findings, decode_error):
     """fail, review or pass; None when the sample was not scored completely."""
     if any(found["severity"] == "error" for found in findings):
@@ -295,7 +390,9 @@ def main():
     sys.stdout.reconfigure(errors="backslashreplace")
 
     if args.command == "evaluate":
-        evaluate_visual(args.output_dir, args.labels_dir, args.source_output_dir)
+        evaluate_visual(
+            args.output_dir, args.labels_dir, args.source_output_dir, suggest_thresholds
+        )
     else:
         build(args.inventory, args.output_dir, args.config)
 

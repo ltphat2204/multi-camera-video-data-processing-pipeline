@@ -9,6 +9,10 @@ from test_frames import ROOT
 TYPES = ["blur", "underexposed", "overexposed", "occlusion"]
 LABELS = "take_id,source_take_id,camera_id,fault_type,level,start_s,end_s,split"
 QR = "take_id,camera_id,start_s,end_s"
+SCORES = (
+    "take_id,camera_id,frame_index,timestamp_s,"
+    "brightness,black_ratio,clipped_ratio,sharpness,occlusion"
+)
 
 
 def label(case, kind, level="", start=4, end=5, split="evaluation", camera="cam01"):
@@ -43,7 +47,27 @@ def write_inputs(tmp_path, labels, findings, qr=(), source=()):
     for directory, takes in (("results", findings), ("source", {"take": list(source)})):
         # Only its age matters: written by frames build, before the report
         (tmp_path / directory / "frames.csv").write_text("", encoding="utf-8")
+        if directory == "results":
+            write_scores(tmp_path, {})
         write_report(tmp_path / directory / "visual_report.json", takes)
+
+
+def frames(at=range(4, 7), **values):
+    """Ten frames at 10 fps as (brightness, sharpness, occlusion); some are changed."""
+    normal = {"brightness": 120, "sharpness": 1.0, "occlusion": 0.0}
+    return [normal | (values if i in at else {}) for i in range(10)]
+
+
+def write_scores(tmp_path, cases):
+    lines = [SCORES]
+    for case, scores_of_case in cases.items():
+        lines += [
+            f"{case},cam01,{i},{i / 10},{row['brightness']},0.0,0.0,"
+            f"{row['sharpness']},{row['occlusion']}"
+            for i, row in enumerate(scores_of_case)
+        ]
+    path = tmp_path / "results/visual_scores.csv"
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def evaluate(tmp_path):
@@ -224,6 +248,9 @@ def test_samples_that_could_not_be_decoded_are_named(tmp_path):
             '[{"type": "blur", "camera_id": "cam01"}]}]}',
         ),
         ("source/visual_report.json", "{"),
+        ("results/visual_scores.csv", None),
+        ("results/visual_scores.csv", "take_id\n"),
+        ("results/visual_scores.csv", f"{SCORES}\na,cam01,0,0,dark,0,0,1,0\n"),
     ],
 )
 def test_missing_or_malformed_input_stops_the_evaluation(tmp_path, name, content):
@@ -243,7 +270,13 @@ def test_missing_or_malformed_input_stops_the_evaluation(tmp_path, name, content
 
 
 @pytest.mark.parametrize(
-    "newer", ["labels/labels.csv", "results/frames.csv", "source/frames.csv"]
+    "newer",
+    [
+        "labels/labels.csv",
+        "results/frames.csv",
+        "results/visual_scores.csv",
+        "source/frames.csv",
+    ],
 )
 def test_results_older_than_their_inputs_are_not_scored(tmp_path, newer):
     write_inputs(tmp_path, [label("a", "clean")], {"a": []})
@@ -257,3 +290,119 @@ def test_results_older_than_their_inputs_are_not_scored(tmp_path, newer):
     [error] = result.stderr.splitlines()
     assert path.name in error and "older" in error
     assert not (tmp_path / "results/visual_evaluation.json").exists()
+
+
+def suggest(tmp_path, labels, cases, qr=()):
+    """Evaluate hand-written score tables; return the result and suggested values."""
+    write_inputs(tmp_path, labels, {case: [] for case in cases}, qr)
+    write_scores(tmp_path, cases)
+    # The score table is made after the frame manifest and before the report
+    write_report(tmp_path / "results/visual_report.json", {case: [] for case in cases})
+    result = evaluate(tmp_path)
+    assert result.returncode == 0, result.stderr
+    return result, read_evaluation(tmp_path)["thresholds"]
+
+
+def threshold_label(case, kind, start=0.4, end=0.7, split="threshold"):
+    return label(case, kind, "" if kind == "clean" else "1", start, end, split)
+
+
+FAULTS = {
+    "under": frames(brightness=20),
+    # Blurred and overexposed frames lost texture too, more than the covered ones
+    "over": frames(brightness=230, occlusion=0.9),
+    "blur": frames(sharpness=0.2, occlusion=0.9),
+    "covered": frames(occlusion=0.5),
+}
+FAULT_LABELS = [
+    threshold_label("under", "underexposed"),
+    threshold_label("over", "overexposed"),
+    threshold_label("blur", "blur"),
+    threshold_label("covered", "occlusion"),
+]
+
+
+def values(proposals):
+    return {name: found and found["value"] for name, found in proposals.items()}
+
+
+def test_each_threshold_is_the_middle_of_its_best_range(tmp_path):
+    result, proposals = suggest(tmp_path, FAULT_LABELS, FAULTS)
+
+    assert values(proposals) == {
+        "underexposed_threshold": 70,
+        "overexposed_threshold": 175,
+        "blur_threshold": 0.6,
+        "occlusion_threshold": 0.25,
+    }
+    hit = scores(1, precision=1.0, recall=1.0, f1=1.0)
+    # Occlusion comes last: blur and overexposure already leave their frames out
+    for found in proposals.values():
+        assert {key: found[key] for key in hit} == hit
+    assert "suggested blur_threshold: 0.600000" in result.stdout
+    assert "precision" not in result.stdout
+
+
+def test_the_evaluation_set_does_not_move_a_threshold(tmp_path):
+    labels = [*FAULT_LABELS, threshold_label("held", "clean", split="evaluation")]
+    held = frames(brightness=50, sharpness=0.8, occlusion=0.3)
+
+    _, proposals = suggest(tmp_path, labels, FAULTS | {"held": held})
+
+    assert values(proposals) == {
+        "underexposed_threshold": 70,
+        "overexposed_threshold": 175,
+        "blur_threshold": 0.6,
+        "occlusion_threshold": 0.25,
+    }
+
+
+@pytest.mark.parametrize(
+    ("flagged", "expected"),
+    [
+        # A gap of one frame (0.1 s) is joined into the labelled interval
+        ((4, 6, 7), 0.6),
+        # A gap of exactly 0.2 s is not, and neither half overlaps enough
+        ((4, 7), None),
+    ],
+)
+def test_frames_are_grouped_as_in_the_real_run(tmp_path, flagged, expected):
+    _, proposals = suggest(
+        tmp_path,
+        [threshold_label("a", "blur", 0.4, 0.8)],
+        {"a": frames(flagged, sharpness=0.2)},
+    )
+
+    assert values(proposals)["blur_threshold"] == expected
+
+
+def test_the_qr_phone_of_the_source_is_not_a_false_alarm(tmp_path):
+    case = frames(occlusion=0.5)
+    case[0:2] = frames((0, 1), occlusion=0.5)[0:2]
+
+    _, proposals = suggest(
+        tmp_path,
+        [*FAULT_LABELS[1:3], threshold_label("a", "occlusion")],
+        {"over": FAULTS["over"], "blur": FAULTS["blur"], "a": case},
+        qr=["take,cam01,0,0.2"],
+    )
+
+    assert proposals["occlusion_threshold"]["fp"] == 0
+
+
+def test_a_type_no_threshold_can_detect_gets_no_suggestion(tmp_path):
+    result, proposals = suggest(
+        tmp_path,
+        [threshold_label("under", "underexposed"), threshold_label("a", "blur")],
+        {"under": FAULTS["under"], "a": frames()},
+    )
+
+    assert values(proposals) == {
+        "underexposed_threshold": 70,
+        "overexposed_threshold": None,
+        "blur_threshold": None,
+        # It depends on the two above
+        "occlusion_threshold": None,
+    }
+    assert "suggested blur_threshold: none" in result.stdout
+    assert "needs blur_threshold and overexposed_threshold" in result.stdout
