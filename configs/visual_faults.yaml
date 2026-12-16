@@ -1,0 +1,22 @@
+# Cases that `faults build` makes with visual faults: one camera per case.
+# Every case below is applied to every camera of every take of the subset.
+# A fault lasts `frames` frames from `at`, a fraction of the video, which skips the QR segments.
+# level: sigma in px for gauss blur, kernel width in px for motion blur, EV for exposure,
+# and percent of the frame width, from the left, for occlusion.
+threshold_take: cmu_bike08_5  # its cases choose thresholds, the others evaluate
+# Its own directories, so that the M02 set in data/faults is left alone
+output_dir: data/visual_faults
+labels_dir: data/fault_labels/visual
+every_sample: {frames: 30, at: 0.4}
+cases:
+  - {type: blur, kernel: gauss, level: 1}
+  - {type: blur, kernel: gauss, level: 2}
+  - {type: blur, kernel: gauss, level: 4}
+  - {type: blur, kernel: motion, level: 21}
+  - {type: underexposed, level: -2}
+  - {type: underexposed, level: -3}
+  - {type: overexposed, level: 2}
+  - {type: overexposed, level: 3}
+  - {type: occlusion, level: 25}
+  - {type: occlusion, level: 50}
+  - {type: clean}

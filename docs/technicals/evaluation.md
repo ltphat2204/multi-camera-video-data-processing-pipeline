@@ -26,6 +26,27 @@ Mỗi ca là một take giả tên `case_<mã>`, gồm đủ camera của take n
 | `missing_coverage` | số frame bị mất ở đầu hoặc cuối | Đoạn bị mất; `start_s` bằng thời điểm frame đầu nếu mất ở đầu |
 | `clean` | trống | Trống, cùng với `camera_id` |
 
+## Tập đối chứng lỗi hình ảnh
+
+Cùng lệnh, với [`configs/visual_faults.yaml`](../../configs/visual_faults.yaml), tạo các ca có lỗi hình ảnh:
+
+```
+uv run python -m src.faults build --config configs/visual_faults.yaml
+```
+
+Kết quả ghi vào `data/visual_faults/` và `data/fault_labels/visual/` (khóa `output_dir`, `labels_dir` của cấu hình; `--output-dir`, `--labels-dir` được ưu tiên), nên tập M02 không bị đụng tới. Khóa `every_sample` áp mỗi ca cho từng camera của từng take: mỗi ca chỉ gồm một camera đó, và lỗi dài `frames` frame, bắt đầu ở tỷ lệ `at` của video. Cấu hình hiện tại cho 11 ca mỗi mẫu. Ngoài khoảng của nhãn, frame không qua bộ lọc nào; số frame và thời điểm trình chiếu không đổi. Ca `clean` cũng ghi `camera_id`, để biết mẫu nguồn.
+
+| `fault_type` | `level` | Cách tạo |
+| --- | --- | --- |
+| `blur` | `gauss1`, `gauss2`, `gauss4` | Gauss với σ tính bằng pixel |
+| `blur` | `motion21` | Nhòe ngang, trung bình 21 pixel |
+| `underexposed` | `-2`, `-3` | Nhân giá trị đã mã hóa gamma với 2^EV (không đổi sang ánh sáng tuyến tính) |
+| `overexposed` | `2`, `3` | Như trên; phần vượt mức trắng bị cắt |
+| `occlusion` | `25`, `50` | Vật tối từ cạnh trái, che `level`% bề rộng; viền mềm rộng 5% bề rộng |
+| `clean` | trống | Chỉ mã hóa lại; khoảng trống |
+
+## Đánh giá QA thời gian
+
 Đánh giá QA trên tập đối chứng. Đây là lệnh duy nhất đọc nhãn:
 
 ```
