@@ -12,6 +12,7 @@ import numpy as np
 from src.check import load_entries
 from src.contact_sheet import ContactSheet, finding_cells
 from src.decoder import decode_frames
+from src.evaluate import evaluate_visual
 from src.freeze import finding, float_or_none
 from src.inventory import load_inventory
 from src.smoke import load_config
@@ -284,11 +285,19 @@ def main():
     command.add_argument("--inventory", default="data/inventory.csv")
     command.add_argument("--output-dir", type=Path, default="outputs")
     command.add_argument("--config", default="configs/visual.yaml")
+    command = commands.add_parser("evaluate", help="compare findings with labels")
+    command.add_argument("--output-dir", type=Path, default="outputs/visual_faults")
+    command.add_argument("--labels-dir", type=Path, default="data/fault_labels/visual")
+    # Where visual build wrote the report on the original videos
+    command.add_argument("--source-output-dir", type=Path, default="outputs")
     args = parser.parse_args()
     # Windows pipes may use a code page that cannot encode every video path
     sys.stdout.reconfigure(errors="backslashreplace")
 
-    build(args.inventory, args.output_dir, args.config)
+    if args.command == "evaluate":
+        evaluate_visual(args.output_dir, args.labels_dir, args.source_output_dir)
+    else:
+        build(args.inventory, args.output_dir, args.config)
 
 
 if __name__ == "__main__":
