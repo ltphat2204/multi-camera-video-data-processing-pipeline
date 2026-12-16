@@ -24,6 +24,10 @@ _Avoid_: Danh sách file quét được, manifest
 **Mẫu** có mặt, đúng checksum trong **Inventory**, đọc được thông số và giải mã được frame đầu. Không khẳng định toàn bộ video giải mã được hay đạt chất lượng.
 _Avoid_: Mẫu sạch, mẫu đạt QA
 
+**Camera thiếu**:
+**Camera** có trong **Inventory** của một **Take** nhưng không cho ra frame nào dùng được. Camera không có trong inventory thì không phải camera thiếu.
+_Avoid_: Missing stream, mất luồng
+
 **Manifest nguồn**:
 Danh sách file và checksum do nhà cung cấp dataset phát hành.
 _Avoid_: Inventory, manifest
@@ -39,3 +43,31 @@ _Avoid_: Thời điểm ghi, timestamp (khi không nói rõ loại)
 **Thời điểm ghi**:
 Thời điểm cảm biến của **Camera** thu nhận frame. Không suy ra được từ riêng **Thời điểm trình chiếu**.
 _Avoid_: Thời điểm trình chiếu, capture time
+
+**Camera tham chiếu**:
+**Camera** mà các frame của nó làm trục để ghép quan sát trong một **Take**. Không có nghĩa là camera đó đúng giờ hơn các camera khác.
+_Avoid_: Camera chuẩn, master camera
+
+**Frame có đối ứng**:
+Frame ghép được với một frame của camera khác trong cùng **Take**, với sai lệch **Thời điểm trình chiếu** không quá mức cho phép. Không khẳng định hai frame được ghi cùng lúc.
+_Avoid_: Frame đồng bộ, frame khớp
+
+**Offset**:
+Độ lệch không đổi giữa trục thời gian của một **Camera** và các camera còn lại trong **Take**.
+_Avoid_: Delay, lệch sync
+
+**Drift**:
+Độ lệch tăng hoặc giảm dần theo thời gian giữa trục thời gian của một **Camera** và các camera còn lại trong **Take**.
+_Avoid_: Offset, lệch sync
+
+**Frame gap**:
+Khoảng giữa hai frame liền nhau dài hơn chu kỳ frame vì mất frame ở giữa.
+_Avoid_: Thiếu coverage, dropped frame
+
+**Thiếu coverage**:
+**Camera** bắt đầu muộn hoặc kết thúc sớm hơn các camera còn lại trong **Take**, trong khi nhịp frame vẫn bình thường.
+_Avoid_: Frame gap, offset
+
+**Đứng hình**:
+Đoạn có các frame liền nhau gần như giống hệt nhau dù **Thời điểm trình chiếu** vẫn tăng. Chỉ là nghi vấn, vì cảnh tĩnh thật cũng có thể như vậy.
+_Avoid_: Duplicate frame, frame trùng
