@@ -32,7 +32,7 @@
 
 ## Kiểm chứng đầu ra
 
-- [ ] Đối chiếu metadata, duration và timestamp theo thứ tự trình chiếu với FFprobe.
-- [ ] Xử lý trường hợp thiếu PTS.
-- [ ] Đo thời gian giải mã và peak RAM.
-- [ ] Kiểm chứng artifact bằng script.
+- [x] Đối chiếu metadata, duration và timestamp theo thứ tự trình chiếu với FFprobe.
+- [x] Xử lý trường hợp thiếu PTS.
+- [x] Đo thời gian giải mã và peak RAM.
+- [x] Kiểm chứng artifact bằng script.

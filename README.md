@@ -106,7 +106,7 @@ uv run pytest
 
 - [x] [M00A: Project Setup](docs/milestone/M00A-project-setup.md)
 - [x] [M00B: Dataset Setup](docs/milestone/M00B-dataset-setup.md)
-- [ ] [M01: Video Inspection & Decoding](docs/milestone/M01-video-inspection-decoding.md)
+- [x] [M01: Video Inspection & Decoding](docs/milestone/M01-video-inspection-decoding.md)
 - [ ] [M02: Multi-Camera Ingestion & Temporal Integrity](docs/milestone/M02-temporal-integrity.md)
 - [ ] [M03: Visual Quality Assessment](docs/milestone/M03-visual-quality.md)
 - [ ] [M04: Dataset Storage & Packaging](docs/milestone/M04-storage-packaging.md)
