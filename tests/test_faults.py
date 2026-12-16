@@ -9,6 +9,7 @@ import sys
 from pathlib import Path
 
 import av
+import cv2
 import numpy as np
 import pytest
 
@@ -28,11 +29,11 @@ def run(module, *args, cwd=ROOT):
     )
 
 
-def make_source(tmp_path):
+def make_source(tmp_path, take_ids=TAKES):
     """A source laid out like Ego-Exo4D, with a low-resolution copy of each video."""
     source = tmp_path / "source"
     takes, manifest = [], ["path,md5"]
-    for take in TAKES:
+    for take in take_ids:
         videos = {}
         for number, camera in enumerate(CAMERAS):
             relative = f"frame_aligned_videos/{camera}.mp4"
@@ -58,7 +59,7 @@ def make_source(tmp_path):
     (source / ".lab22").mkdir()
     with gzip.open(source / ".lab22/manifest.csv.gz", "wt", encoding="utf-8") as file:
         file.write("# vizo-manifest format=3\n" + "\n".join(manifest) + "\n")
-    subset = {"source": source.as_posix(), "takes": {take: CAMERAS for take in TAKES}}
+    subset = {"source": source.as_posix(), "takes": {take: CAMERAS for take in take_ids}}
     (tmp_path / "subset.yaml").write_text(json.dumps(subset), encoding="utf-8")
 
 
@@ -323,3 +324,181 @@ def test_earlier_fault_set_is_built_over(tmp_path):
     result = faults_build(tmp_path, config)
 
     assert result.returncode == 0, result.stderr
+
+
+def test_m02_case_names_do_not_change(built):
+    names = {
+        (row["source_take_id"], row["fault_type"], row["level"], row["camera_id"]): row[
+            "take_id"
+        ]
+        for row in read_csv(built / "labels/labels.csv")
+    }
+
+    # Written down from the M02 set, which must stay reproducible
+    assert names[TAKES[0], "clean", "", ""] == "case_f0ce1920"
+    assert names[TAKES[0], "frame_gap", "5", "cam03"] == "case_e90f35ee"
+
+
+VISUAL_TAKES = ["cmu_bike02_4", "cmu_bike08_5", "georgiatech_covid_14_7"]
+VISUAL_CASES = [("clean", "")]
+VISUAL_CASES += [("blur", n) for n in ("gauss1", "gauss2", "gauss4", "motion21")]
+VISUAL_CASES += [("underexposed", "-2"), ("underexposed", "-3")]
+VISUAL_CASES += [("overexposed", "2"), ("overexposed", "3")]
+VISUAL_CASES += [("occlusion", "25"), ("occlusion", "50")]
+# 30 frames from 40% of a 60-frame video
+FAULTY = range(24, 54)
+
+
+@pytest.fixture(scope="module")
+def visual(tmp_path_factory):
+    """The committed M03 config, applied to every camera of three takes."""
+    tmp_path = tmp_path_factory.mktemp("visual_faults")
+    make_source(tmp_path, VISUAL_TAKES)
+    before = digests(tmp_path / "source")
+    result = faults_build(tmp_path, ROOT / "configs/visual_faults.yaml")
+    assert result.returncode == 0, result.stderr
+    assert digests(tmp_path / "source") == before
+    return tmp_path
+
+
+def test_every_sample_gets_each_visual_case_once(visual):
+    labels = read_csv(visual / "labels/labels.csv")
+
+    assert len(labels) == 99
+    for take in VISUAL_TAKES:
+        for camera in CAMERAS:
+            mine = [
+                row
+                for row in labels
+                if (row["source_take_id"], row["camera_id"]) == (take, camera)
+            ]
+            assert sorted((r["fault_type"], r["level"]) for r in mine) == sorted(
+                VISUAL_CASES
+            )
+            split = "threshold" if take == "cmu_bike08_5" else "evaluation"
+            assert {row["split"] for row in mine} == {split}
+    for row in labels:
+        interval = (row["start_s"], row["end_s"])
+        if row["fault_type"] == "clean":
+            assert interval == ("", "")
+        else:
+            assert [float(t) for t in interval] == pytest.approx([0.8, 1.8], abs=2e-6)
+
+
+def test_visual_case_holds_one_camera_and_does_not_tell_the_fault(visual):
+    labels = read_csv(visual / "labels/labels.csv")
+    rows = read_csv(visual / "faults/inventory.csv")
+
+    cameras = {row["take_id"]: row["camera_id"] for row in labels}
+    assert all(re.fullmatch("case_[0-9a-f]{8}", name) for name in cameras)
+    assert [(row["take_id"], row["camera_id"]) for row in rows] == sorted(
+        cameras.items()
+    )
+    assert list(rows[0]) == ["take_id", "camera_id", "uri", "sha256"]
+    videos = sorted(path.as_posix() for path in (visual / "faults").rglob("*.mp4"))
+    assert videos == sorted(row["uri"] for row in rows)
+
+
+def test_visual_faults_change_only_the_labelled_interval(visual):
+    originals = {}
+    for label in read_csv(visual / "labels/labels.csv"):
+        sample = label["source_take_id"], label["camera_id"]
+        if sample not in originals:
+            video = visual / "source/takes" / sample[0] / "frame_aligned_videos"
+            originals[sample] = decode(video / f"{sample[1]}.mp4")
+        frames = decode(
+            visual / "faults" / label["take_id"] / f"{label['camera_id']}.mp4"
+        )
+        kind, level = label["fault_type"], label["level"]
+        assert [t for t, _ in frames] == pytest.approx(
+            [i / RATE for i in range(FRAMES)], abs=2e-6
+        ), label
+        for i, ((_, image), (_, source)) in enumerate(zip(frames, originals[sample])):
+            change = np.abs(image.astype(float) - source).mean()
+            if kind == "clean" or i not in FAULTY:
+                assert change < 3, (label, i)
+                continue
+            if kind in ("underexposed", "overexposed"):
+                # EV counts linear light, and the decoded values are gamma encoded
+                expected = np.clip(source * 2.0 ** (int(level) / 2.2), 0, 255)
+                off = np.abs(image.astype(float) - expected).mean()
+                assert off < 4, (label, i, off)
+            elif kind == "occlusion":
+                width = image.shape[1]
+                edge = width * int(level) // 100
+                # Dark and flat inside the object, untouched past its soft edge
+                covered = image[:, : edge - width // 20]
+                assert covered.mean() < 30 and covered.std() < 3, (label, i)
+                clear = slice(edge + width // 20, None)
+                kept = np.abs(image[:, clear].astype(float) - source[:, clear])
+                assert kept.mean() < 3, (label, i)
+            else:
+                # OpenCV's blur of the source is an independent picture of the fault
+                if level == "motion21":
+                    expected = cv2.blur(source, (21, 1))
+                else:
+                    sigma = int(level.removeprefix("gauss"))
+                    expected = cv2.GaussianBlur(source, (0, 0), sigma)
+                off = np.abs(image.astype(float) - expected).mean()
+                assert off < 4 and off < change / 2, (label, i, off, change)
+
+
+def write_visual_config(tmp_path, cases, every_sample=None):
+    config = tmp_path / "faults.yaml"
+    content = {"threshold_take": TAKES[1], "cases": cases}
+    content["every_sample"] = every_sample or {"frames": 30, "at": 0.4}
+    config.write_text(json.dumps(content), encoding="utf-8")
+    return config
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        {"type": "blur", "kernel": "box", "level": 2},
+        {"type": "blur", "kernel": "gauss", "level": 0},
+        {"type": "blur", "kernel": "motion", "level": 20},
+        {"type": "underexposed", "level": 2},
+        {"type": "overexposed", "level": -2},
+        {"type": "occlusion", "level": 100},
+        {"type": "occlusion", "level": 25, "camera": "cam01"},
+        {"type": "freeze", "level": 5},
+    ],
+)
+def test_visual_case_with_a_wrong_level_creates_nothing(tmp_path, case):
+    make_source(tmp_path)
+    config = write_visual_config(tmp_path, [{"type": "clean"}, case])
+
+    result = faults_build(tmp_path, config)
+
+    assert_refused(tmp_path, result, "case 2", case["type"])
+
+
+def test_video_too_short_for_a_visual_fault_creates_nothing(tmp_path):
+    make_source(tmp_path)
+    case = {"type": "occlusion", "level": 25}
+    config = write_visual_config(tmp_path, [case], {"frames": 36, "at": 0.4})
+
+    result = faults_build(tmp_path, config)
+
+    assert_refused(tmp_path, result, "too short")
+
+
+def test_config_directories_keep_the_m02_set(tmp_path):
+    make_source(tmp_path, VISUAL_TAKES)
+    cases = [{"type": "clean"}]
+    config = write_visual_config(tmp_path, cases)
+    content = json.loads(config.read_bytes()) | {"threshold_take": "cmu_bike08_5"}
+    content |= {"output_dir": "data/visual", "labels_dir": "data/visual_labels"}
+    config.write_text(json.dumps(content), encoding="utf-8")
+
+    result = run(
+        "src.faults",
+        "build",
+        *["--config", config, "--subset", tmp_path / "subset.yaml"],
+        cwd=tmp_path,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "data/visual/inventory.csv").is_file()
+    assert (tmp_path / "data/visual_labels/labels.csv").is_file()
+    assert not (tmp_path / "data/faults").exists()
