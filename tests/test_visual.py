@@ -1,0 +1,294 @@
+import csv
+import json
+import subprocess
+import sys
+
+import pytest
+
+from test_frames import ROOT, make_video, run_build, write_inventory
+
+
+def run_visual(tmp_path, *options):
+    return subprocess.run(
+        [sys.executable, "-m", "src.visual", "build"]
+        + ["--inventory", str(tmp_path / "inventory.csv")]
+        + ["--output-dir", str(tmp_path / "results"), *options],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+    )
+
+
+def read_report(tmp_path):
+    return json.loads((tmp_path / "results/visual_report.json").read_bytes())
+
+
+def read_scores(tmp_path):
+    path = tmp_path / "results/visual_scores.csv"
+    with path.open(encoding="utf-8", newline="") as file:
+        return list(csv.DictReader(file))
+
+
+def test_clean_video_passes_and_every_frame_is_scored(tmp_path):
+    write_inventory(tmp_path, cam01=make_video(tmp_path / "cam01.mp4"))
+    run_build(tmp_path)
+
+    result = run_visual(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    assert read_report(tmp_path) == {
+        "takes": [
+            {
+                "take_id": "take_a",
+                "cameras": [{"camera_id": "cam01", "verdict": "pass"}],
+                "findings": [],
+            }
+        ]
+    }
+    rows = read_scores(tmp_path)
+    assert list(rows[0]) == [
+        "take_id", "camera_id", "frame_index", "timestamp_s",
+        "brightness", "black_ratio", "clipped_ratio",
+    ]  # fmt: skip
+    assert [(row["frame_index"], row["timestamp_s"]) for row in rows] == [
+        (str(index), str(index / 10)) for index in range(10)
+    ]
+
+
+def make_painted_video(path, *paints, rate=10):
+    """Two seconds of mid gray; each paint (color, first, last) fills those frames."""
+    boxes = [
+        f"drawbox=color={color}:t=fill:enable='between(n,{first},{last})'"
+        for color, first, last in paints
+    ]
+    command = ["ffmpeg", "-v", "error", "-f", "lavfi"]
+    command += ["-i", f"color=gray:duration=2:size=320x240:rate={rate}"]
+    command += ["-vf", ",".join(boxes or ["null"]), "-c:v", "libx264"]
+    command += ["-pix_fmt", "yuv420p", "-video_track_timescale", "1000", str(path)]
+    subprocess.run(command, check=True)
+    return path
+
+
+def build_visual(tmp_path, video, *options):
+    write_inventory(tmp_path, cam01=video)
+    run_build(tmp_path)
+    return run_visual(tmp_path, *options)
+
+
+def read_take(tmp_path):
+    """Return the verdict of the only camera and the findings."""
+    [take] = read_report(tmp_path)["takes"]
+    [camera] = take["cameras"]
+    return camera["verdict"], take["findings"]
+
+
+def intervals(findings):
+    return [(f["type"], f["severity"], f["start_s"], f["end_s"]) for f in findings]
+
+
+def test_dark_and_bright_intervals_are_suspicions_to_review(tmp_path):
+    video = make_painted_video(
+        tmp_path / "cam01.mp4", ("0x141414", 3, 5), ("0xE6E6E6", 12, 19)
+    )
+
+    result = build_visual(tmp_path, video)
+
+    assert result.returncode == 0, result.stderr
+    verdict, findings = read_take(tmp_path)
+    assert verdict == "review"
+    assert intervals(findings) == [
+        ("underexposed", "suspicion", 0.3, 0.6),
+        # Up to the end of the video: one step after the last frame
+        ("overexposed", "suspicion", 1.2, 2.0),
+    ]
+    dark, bright = findings
+    assert set(dark) == {"camera_id", "type", "severity", "start_s", "end_s", "value"}
+    assert dark["camera_id"] == "cam01"
+    assert dark["value"] == pytest.approx(20, abs=2)
+    assert bright["value"] == pytest.approx(230, abs=2)
+    assert "take_a/cam01: underexposed (suspicion)" in result.stdout
+    rows = read_scores(tmp_path)
+    assert float(rows[4]["brightness"]) == pytest.approx(20, abs=2)
+    assert float(rows[0]["brightness"]) == pytest.approx(128, abs=2)
+
+
+def test_value_is_the_worst_score_in_the_interval(tmp_path):
+    video = make_painted_video(
+        tmp_path / "cam01.mp4",
+        ("0x1E1E1E", 3, 3),
+        ("0x0A0A0A", 4, 4),
+        ("0x141414", 5, 5),
+    )
+
+    build_visual(tmp_path, video)
+
+    _, [finding] = read_take(tmp_path)
+    assert finding["value"] == pytest.approx(10, abs=2)
+
+
+@pytest.mark.parametrize(
+    ("color", "kind", "ratio"),
+    [("black", "underexposed", "black_ratio"), ("white", "overexposed", "clipped_ratio")],
+)
+def test_frames_without_information_are_errors(tmp_path, color, kind, ratio):
+    video = make_painted_video(tmp_path / "cam01.mp4", (color, 3, 5))
+
+    result = build_visual(tmp_path, video)
+
+    assert result.returncode == 1
+    assert result.stderr == ""
+    verdict, findings = read_take(tmp_path)
+    assert verdict == "fail"
+    assert intervals(findings) == [(kind, "error", 0.3, 0.6)]
+    assert float(read_scores(tmp_path)[4][ratio]) == 1.0
+
+
+def test_near_intervals_are_merged_and_then_short_ones_are_dropped(tmp_path):
+    dark = "0x141414"
+    video = make_painted_video(
+        tmp_path / "cam01.mp4",
+        # At 20 fps one frame is 0.05 s. 3 clean frames between: merged (0.15 s)
+        (dark, 2, 2),
+        (dark, 6, 6),
+        # 4 clean frames between: 0.2 s apart is not below 0.2 s
+        (dark, 20, 21),
+        (dark, 26, 27),
+        # One frame alone is shorter than 0.1 s, even when black
+        ("black", 35, 35),
+        rate=20,
+    )
+
+    result = build_visual(tmp_path, video)
+
+    assert result.returncode == 0, result.stderr
+    verdict, findings = read_take(tmp_path)
+    assert verdict == "review"
+    assert [(f["start_s"], f["end_s"]) for f in findings] == [
+        (0.1, 0.35),
+        (1.0, 1.1),
+        (1.3, 1.4),
+    ]
+
+
+def make_corrupt_video(path):
+    """Damage frame 20 so that it still decodes, without an error."""
+    video = make_video(
+        path, "-f", "lavfi", "-i", "testsrc=duration=6:size=320x240:rate=10",
+        "-map", "1:v", "-movflags", "+faststart",
+    )  # fmt: skip
+    command = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "json"]
+    command += ["-show_entries", "packet=pts,pos,size", str(video)]
+    packets = json.loads(subprocess.check_output(command))["packets"]
+    [packet] = [packet for packet in packets if packet["pts"] == 2000]
+    middle = int(packet["pos"]) + int(packet["size"]) // 2
+    data = bytearray(video.read_bytes())
+    data[middle : middle + 20] = b"\xff" * 20
+    video.write_bytes(data)
+    return video
+
+
+def test_broken_and_missing_samples_never_pass_and_the_rest_are_scored(tmp_path):
+    gone = make_video(tmp_path / "gone.mp4")
+    write_inventory(
+        tmp_path,
+        gone=gone,
+        bad=make_corrupt_video(tmp_path / "bad.mp4"),
+        good=make_video(tmp_path / "good.mp4"),
+    )
+    gone.unlink()
+    run_build(tmp_path)
+
+    result = run_visual(tmp_path)
+
+    assert result.returncode == 1
+    assert result.stderr == ""
+    [take] = read_report(tmp_path)["takes"]
+    gone, bad, good = take["cameras"]
+    assert (gone["verdict"], bad["verdict"], good["verdict"]) == (None, None, "pass")
+    assert "missing_file" in gone["decode_error"]
+    assert "decode_error" in bad["decode_error"]
+    assert "decode_error" not in good
+    assert "take_a/gone: decode_error:" in result.stdout
+    assert len([row for row in read_scores(tmp_path) if row["camera_id"] == "good"]) == 10
+
+
+def test_error_finding_fails_a_sample_that_was_not_fully_decoded(tmp_path):
+    write_inventory(
+        tmp_path, cam01=make_painted_video(tmp_path / "cam01.mp4", ("black", 3, 5))
+    )
+    run_build(tmp_path)
+    manifest = tmp_path / "results/frames.csv"
+    lines = manifest.read_text(encoding="utf-8").splitlines()
+    manifest.write_text("\n".join(lines[:-1]) + "\n", encoding="utf-8")
+
+    result = run_visual(tmp_path)
+
+    assert result.returncode == 1
+    [take] = read_report(tmp_path)["takes"]
+    [camera] = take["cameras"]
+    assert camera["verdict"] == "fail"
+    assert "20 of 19 frames" in camera["decode_error"]
+
+
+def test_thresholds_come_from_the_config(tmp_path):
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "underexposed_threshold: 10\noverexposed_threshold: 100\n", encoding="utf-8"
+    )
+    video = make_painted_video(tmp_path / "cam01.mp4", ("0x141414", 3, 5))
+
+    build_visual(tmp_path, video, "--config", str(config))
+
+    _, findings = read_take(tmp_path)
+    # The dark frames (20) pass the low threshold; mid gray (128) is now too bright
+    assert [finding["type"] for finding in findings] == ["overexposed", "overexposed"]
+
+
+@pytest.mark.parametrize(
+    "content",
+    [
+        None,
+        "underexposed_threshold: 40\n",
+        "underexposed_threshold: 40\noverexposed_threshold: high\n",
+        "underexposed_threshold: 40\noverexposed_threshold: 300\n",
+        "underexposed_threshold: [\n",
+    ],
+)
+def test_missing_or_invalid_config_stops_the_build(tmp_path, content):
+    config = tmp_path / "config.yaml"
+    if content is not None:
+        config.write_text(content, encoding="utf-8")
+    video = make_video(tmp_path / "cam01.mp4")
+
+    result = build_visual(tmp_path, video, "--config", str(config))
+
+    assert result.returncode == 1
+    assert str(config) in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not (tmp_path / "results/visual_report.json").exists()
+
+
+@pytest.mark.parametrize("name", ["frames.csv", "frames_report.json"])
+@pytest.mark.parametrize("content", [None, "wrong\n"])
+def test_missing_or_malformed_frame_manifest_stops_the_build(tmp_path, name, content):
+    write_inventory(tmp_path, cam01=make_video(tmp_path / "cam01.mp4"))
+    run_build(tmp_path)
+    path = tmp_path / "results" / name
+    if content is None:
+        path.unlink()
+    else:
+        path.write_text(content, encoding="utf-8")
+
+    result = run_visual(tmp_path)
+
+    assert result.returncode == 1
+    assert name in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not (tmp_path / "results/visual_report.json").exists()
+
+
+def test_build_takes_no_label_path(tmp_path):
+    result = run_visual(tmp_path, "--labels-dir", str(tmp_path))
+
+    assert result.returncode == 2
+    assert "unrecognized arguments" in result.stderr
