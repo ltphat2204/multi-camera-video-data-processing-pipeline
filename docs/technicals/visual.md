@@ -19,6 +19,15 @@ Mỗi frame được giải mã theo luồng và chấm trên ảnh xám toàn d
 | `brightness` | Độ sáng trung bình |
 | `black_ratio` | Tỷ lệ pixel đen (≤ 5) |
 | `clipped_ratio` | Tỷ lệ pixel cháy (≥ 250) |
+| `sharpness` | Điểm nét so với mức thường của camera (khoảng 1 là bình thường); trống nếu video không có texture hoặc frame không được so |
+
+### Điểm nét
+
+1. Chia frame thành lưới 16×9. Năng lượng texture của mỗi ô là trung bình bình phương Laplacian, chia cho bình phương độ sáng trung bình của cả frame, để ảnh tối mà nét không bị coi là mờ.
+2. Mức thường của một ô là trung vị của chính ô đó trên mọi frame giải mã được của video. Chỉ dùng nửa số ô có mức thường cao nhất, vì ô ít texture chủ yếu là nhiễu.
+3. `sharpness` là phân vị 90 của tỷ lệ năng lượng / mức thường trên các ô được dùng. Mờ làm mọi ô tụt, còn vật che một phần khung hình thì vẫn chừa lại ô nét.
+
+Chỉ giá trị 16×9 của mỗi frame được giữ trong bộ nhớ.
 
 ## Phát hiện
 
@@ -26,8 +35,9 @@ Mỗi frame được giải mã theo luồng và chấm trên ảnh xám toàn d
 | --- | --- | --- | --- |
 | `underexposed` | `brightness` dưới `underexposed_threshold` | Độ sáng thấp nhất trong khoảng | Có frame với `black_ratio` từ 90% |
 | `overexposed` | `brightness` trên `overexposed_threshold` | Độ sáng cao nhất trong khoảng | Có frame với `clipped_ratio` từ 90% |
+| `blur` | `sharpness` dưới `blur_threshold` (mất nét hoặc nhòe chuyển động) | `sharpness` thấp nhất trong khoảng | Không bao giờ |
 
-Các trường hợp khác là mức `suspicion`. Hai ngưỡng hiện tại là giá trị tạm, chưa được chọn trên tập đối chứng.
+Các trường hợp khác là mức `suspicion`. Các ngưỡng hiện tại là giá trị tạm, chưa được chọn trên tập đối chứng.
 
 - Khoảng là nửa mở `[start_s, end_s)` theo thời điểm trình chiếu: từ frame đầu bị gắn cờ đến frame không bị gắn cờ kế tiếp; frame cuối video kéo dài bằng bước liền trước. Frame thiếu PTS bị bỏ qua.
 - Hai đoạn cùng loại cách nhau dưới 0,2 giây được nối, sau đó đoạn ngắn hơn 0,1 giây bị bỏ, kể cả đoạn đen hoàn toàn.
@@ -36,7 +46,7 @@ Các trường hợp khác là mức `suspicion`. Hai ngưỡng hiện tại là
 
 `outputs/visual_report.json` có `takes`, mỗi take gồm `take_id` và:
 
-- `cameras`: `camera_id`, `verdict` và `decode_error` (chỉ có khi mẫu không chấm được trọn vẹn).
+- `cameras`: `camera_id`, `verdict`, `usual_sharpness` (trung vị mức thường của các ô được dùng; thấp bất thường so với camera tương tự gợi ý mất nét suốt video; bằng 0 là không có texture, không có trường này là không chấm được frame nào) và `decode_error` (chỉ có khi mẫu không chấm được trọn vẹn).
 - `findings`: cùng cấu trúc với [QA thời gian](temporal.md): `camera_id`, `type`, `severity`, `start_s`, `end_s`, `value`.
 
 | `verdict` | Điều kiện |
@@ -49,6 +59,12 @@ Các trường hợp khác là mức `suspicion`. Hai ngưỡng hiện tại là
 Mẫu không chấm được trọn vẹn khi không có frame trong Manifest frame, có trong `errors` của `frames_report.json` (kể cả frame hỏng mà decoder vẫn trả về), hoặc lần giải mã này lỗi hay cho số frame khác Manifest frame. Phần đọc được vẫn được chấm.
 
 Exit 1 khi có phát hiện mức `error` hoặc có mẫu không chấm được trọn vẹn, sau khi đã xử lý mọi take và ghi đủ kết quả. Chỉ có nghi vấn thì exit 0. Cấu hình, inventory, Manifest frame hoặc `frames_report.json` thiếu hay sai cấu trúc thì dừng ngay với exit 1.
+
+## Giới hạn của phát hiện mờ
+
+- Không phát hiện được camera mất nét suốt video (hoặc mờ quá nửa thời lượng), vì khi đó mờ là mức thường. Xem `usual_sharpness`.
+- Cách so với mức thường của từng ô giả định camera đứng yên.
+- Không phân biệt được ống kính bị che kín với mờ rất nặng. Frame cháy sáng mất texture cũng bị báo `blur`.
 
 ## Contact sheet
 

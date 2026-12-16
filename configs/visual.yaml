@@ -2,3 +2,5 @@
 # Mean gray level (0-255, full range) of a frame at its original resolution.
 underexposed_threshold: 40   # underexposed below this
 overexposed_threshold: 215   # overexposed above this
+# Sharpness of a frame as a share of what is usual for its camera
+blur_threshold: 0.4          # blur below

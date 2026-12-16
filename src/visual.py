@@ -6,6 +6,8 @@ from fractions import Fraction
 from pathlib import Path
 
 import av
+import cv2
+import numpy as np
 
 from src.check import load_entries
 from src.contact_sheet import ContactSheet, finding_cells
@@ -16,9 +18,16 @@ from src.inventory import load_inventory
 from src.smoke import load_config
 from src.temporal import load_times
 
-SCORES = ["brightness", "black_ratio", "clipped_ratio"]
+SCORES = ["brightness", "black_ratio", "clipped_ratio", "sharpness"]
 COLUMNS = ["take_id", "camera_id", "frame_index", "timestamp_s", *SCORES]
-THRESHOLDS = ["underexposed_threshold", "overexposed_threshold"]
+# Upper end of each threshold: gray levels, and a share of the usual sharpness
+THRESHOLDS = {
+    "underexposed_threshold": 255,
+    "overexposed_threshold": 255,
+    "blur_threshold": 1,
+}
+# Columns and rows of the blocks whose texture is compared over time
+GRID = (16, 9)
 # Fixed, not tuned: runs of one type closer than this are joined, then short ones dropped
 MERGE_GAP_S, MIN_LENGTH_S = Fraction(1, 5), Fraction(1, 10)
 # A frame with this share of black or clipped pixels has lost its picture
@@ -28,13 +37,13 @@ LOST_RATIO = 0.9
 def load_thresholds(config_path):
     config = load_config(config_path)
     config = config if isinstance(config, dict) else {}
-    for key in THRESHOLDS:
+    for key, limit in THRESHOLDS.items():
         value = config.get(key)
-        # Outside the gray range a threshold would silently flag nothing or everything
-        if type(value) not in (int, float) or not 0 < value < 255:
+        # Outside its range a threshold would silently flag nothing or everything
+        if type(value) not in (int, float) or not 0 < value < limit:
             sys.exit(
                 f"Invalid config {config_path}: '{key}' must be a number "
-                "between 0 and 255"
+                f"between 0 and {limit}"
             )
     return config
 
@@ -47,20 +56,54 @@ def score_frame(gray):
     }
 
 
-def score_sample(uri, count):
-    """Decode a sample; return the scores of each frame, and error.
+def block_energy(gray):
+    """Mean squared Laplacian of each block, over the squared brightness of the frame.
 
-    One frame is held at a time, at its original resolution.
+    The division keeps a dark but sharp picture from looking blurred.
     """
-    scores = []
+    energy = cv2.Laplacian(gray, cv2.CV_32F) ** 2
+    return cv2.resize(energy, GRID, interpolation=cv2.INTER_AREA) / max(gray.mean(), 1) ** 2
+
+
+def relative_energy(blocks):
+    """Compare the textured blocks of each frame with their median over the video.
+
+    Return (frames x textured blocks) ratios, None without any texture, and the
+    usual energy of those blocks. Flat blocks are mostly noise, so only the more
+    textured half counts.
+    """
+    usual = np.median(blocks, axis=0)
+    textured = (usual >= np.median(usual)) & (usual > 0)
+    if not textured.any():
+        return None, 0.0
+    return blocks[:, textured] / usual[textured], float(np.median(usual[textured]))
+
+
+def score_sample(uri, count):
+    """Decode a sample; return the scores of each frame, usual sharpness, and error.
+
+    One frame is held at a time, at its original resolution; only its blocks are kept.
+    """
+    scores, blocks, error = [], [], None
     try:
         for frame in decode_frames(uri):
-            scores.append(score_frame(frame.to_ndarray(format="gray")))
-    except (av.FFmpegError, IndexError) as error:  # IndexError: no video stream
-        return scores, f"PyAV cannot decode {uri}: {error}"
-    if len(scores) != count:
-        return scores, f"Decoded {len(scores)} of {count} frames in {uri}"
-    return scores, None
+            gray = frame.to_ndarray(format="gray")
+            scores.append(score_frame(gray))
+            blocks.append(block_energy(gray))
+    except (av.FFmpegError, IndexError) as failure:  # IndexError: no video stream
+        error = f"PyAV cannot decode {uri}: {failure}"
+    if not error and len(scores) != count:
+        error = f"Decoded {len(scores)} of {count} frames in {uri}"
+    if not blocks:
+        return scores, None, error
+    ratios, usual = relative_energy(np.stack(blocks))
+    # Blur lowers every block; a covered part of the picture leaves sharp ones
+    sharpness = [None] * len(scores)
+    if ratios is not None:
+        sharpness = np.percentile(ratios, 90, axis=1).tolist()
+    for score, value in zip(scores, sharpness):
+        score["sharpness"] = value
+    return scores, usual, error
 
 
 def group(times, flags):
@@ -125,6 +168,19 @@ def exposure_findings(camera, times, scores, thresholds):
     )
 
 
+def blur_findings(camera, times, scores, thresholds):
+    sharpness = [score["sharpness"] for score in scores]
+    limit = thresholds["blur_threshold"]
+    return interval_findings(
+        camera,
+        "blur",
+        times,
+        [value is not None and value < limit for value in sharpness],
+        sharpness,
+        min,
+    )
+
+
 def verdict(findings, decode_error):
     """fail, review or pass; None when the sample was not scored completely."""
     if any(found["severity"] == "error" for found in findings):
@@ -148,9 +204,9 @@ def build(inventory, output_dir, config):
             take_id, {"take_id": take_id, "cameras": [], "findings": []}
         )
         frames = samples.get((take_id, camera), [])
-        scores, error = [], "No frames in the frame manifest"
+        scores, usual, error = [], None, "No frames in the frame manifest"
         if frames:
-            scores, error = score_sample(row["uri"], len(frames))
+            scores, usual, error = score_sample(row["uri"], len(frames))
         if entry := bad.get((take_id, camera)):
             error = f"{entry.get('reason')}: {entry.get('detail')}"
         table += [
@@ -161,8 +217,12 @@ def build(inventory, output_dir, config):
         ]
         # Frames beyond the manifest have no time, and the reverse have no score
         times = [time for _, time in frames[: len(scores)]]
-        found = exposure_findings(camera, times, scores[: len(times)], thresholds)
+        timed = scores[: len(times)]
+        found = exposure_findings(camera, times, timed, thresholds)
+        found += blur_findings(camera, times, timed, thresholds)
         summary = {"camera_id": camera, "verdict": verdict(found, error)}
+        if usual is not None:
+            summary["usual_sharpness"] = usual
         if error:
             summary["decode_error"] = error
             print(f"{take_id}/{camera}: decode_error: {error}")

@@ -88,6 +88,10 @@ _Avoid_: Test set, dữ liệu giả
 Phần của **Tập đối chứng** chỉ dùng để chọn ngưỡng, tách khỏi các ca dùng để đánh giá.
 _Avoid_: Tập huấn luyện, tập đánh giá
 
+**Mờ**:
+Đoạn có frame mất chi tiết trên toàn khung hình so với mức nét thường của chính **Camera** đó, do mất nét hoặc nhòe chuyển động (`blur`). Chỉ là **Nghi vấn**.
+_Avoid_: Mất nét (khi gồm cả nhòe chuyển động), che khuất
+
 **Sai phơi sáng**:
 Đoạn có frame quá tối (`underexposed`) hoặc quá sáng (`overexposed`), đo bằng độ sáng trung bình của cả frame. Là **Nghi vấn** khi hình còn thông tin, vì cảnh tối thật trông giống thiếu sáng.
 _Avoid_: Lỗi ánh sáng, mờ
