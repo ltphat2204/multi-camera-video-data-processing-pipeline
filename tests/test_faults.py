@@ -13,7 +13,7 @@ import numpy as np
 import pytest
 
 ROOT = Path(__file__).parents[1]
-TAKES = ["cmu_bike02_4", "cmu_bike08_5"]
+TAKES = ["cmu_bike02_4", "georgiatech_covid_14_7"]
 CAMERAS = ["cam01", "cam02", "cam03"]
 FRAMES, RATE = 60, 30
 
@@ -246,13 +246,13 @@ def assert_refused(tmp_path, result, *expected):
 
 def test_source_that_differs_from_its_md5_creates_nothing(tmp_path):
     make_source(tmp_path)
-    relative = "cmu_bike08_5/frame_aligned_videos/cam03.mp4"
+    relative = "georgiatech_covid_14_7/frame_aligned_videos/cam03.mp4"
     with (tmp_path / "source/takes" / relative).open("ab") as file:
         file.write(b"x")
 
     result = faults_build(tmp_path, write_config(tmp_path, [{"type": "clean"}]))
 
-    assert_refused(tmp_path, result, "cmu_bike08_5/cam03", "MD5")
+    assert_refused(tmp_path, result, "georgiatech_covid_14_7/cam03", "MD5")
 
 
 @pytest.mark.parametrize(

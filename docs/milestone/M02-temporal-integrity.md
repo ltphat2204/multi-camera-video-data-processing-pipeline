@@ -32,7 +32,7 @@ Chuẩn hóa các luồng camera thành tập quan sát có quan hệ thời gia
 
 ## Kiểm chứng đầu ra
 
-- [ ] Đo precision/recall phát hiện lỗi trên tập đối chứng.
-- [ ] Đo sai số offset/drift nếu có tham chiếu.
-- [ ] Đối chiếu số frame hợp lệ và tỷ lệ có đối ứng.
-- [ ] Bảo toàn dữ liệu thô.
+- [x] Đo precision/recall phát hiện lỗi trên tập đối chứng.
+- [x] Đo sai số offset/drift nếu có tham chiếu.
+- [x] Đối chiếu số frame hợp lệ và tỷ lệ có đối ứng.
+- [x] Bảo toàn dữ liệu thô.

@@ -161,7 +161,7 @@ Camera tham chiếu có giới hạn thì các camera khác, nếu không có gi
 
 Có phát hiện mức `error` hoặc mẫu có `decode_error` (xem bên dưới) thì lệnh vẫn xử lý hết mọi take, ghi đủ kết quả rồi trả exit 1. Inventory hoặc Manifest frame thiếu hay sai cấu trúc thì dừng ngay với exit 1.
 
-`temporal build` cũng giải mã một lượt từng mẫu có trong Manifest frame để tìm đứng hình (`freeze`). Frame xám được thu nhỏ về 160×90, rồi so trung bình chênh lệch tuyệt đối với frame liền trước. Frame là frame lặp khi chênh lệch dưới `freeze_threshold` trong [`configs/temporal.yaml`](configs/temporal.yaml) (chọn file khác bằng `--config`) và PTS vẫn tăng. Giá trị hiện tại là **tạm thời** cho đến khi được chọn trên tập đối chứng.
+`temporal build` cũng giải mã một lượt từng mẫu có trong Manifest frame để tìm đứng hình (`freeze`). Frame xám được thu nhỏ về 160×90, rồi so trung bình chênh lệch tuyệt đối với frame liền trước. Frame là frame lặp khi chênh lệch dưới `freeze_threshold` trong [`configs/temporal.yaml`](configs/temporal.yaml) (chọn file khác bằng `--config`) và PTS vẫn tăng. Giá trị hiện tại được chọn trên tập chọn ngưỡng của tập đối chứng dựng từ video 4K; đầu vào có độ phân giải khác cần chọn lại.
 
 - Các frame lặp liền nhau gộp thành một phát hiện mức `suspicion`, vì cảnh tĩnh thật cũng có thể như vậy. Chỉ có nghi vấn thì exit 0.
 - Khoảng là nửa mở `[start_s, end_s)`: từ frame lặp đầu tiên đến frame khác tiếp theo; không có frame đó thì kết thúc sau frame lặp cuối một bước thời điểm trình chiếu. `value` là số frame lặp.
@@ -244,7 +244,7 @@ uv run pytest
 - [x] [M00A: Project Setup](docs/milestone/M00A-project-setup.md)
 - [x] [M00B: Dataset Setup](docs/milestone/M00B-dataset-setup.md)
 - [x] [M01: Video Inspection & Decoding](docs/milestone/M01-video-inspection-decoding.md)
-- [ ] [M02: Multi-Camera Ingestion & Temporal Integrity](docs/milestone/M02-temporal-integrity.md)
+- [x] [M02: Multi-Camera Ingestion & Temporal Integrity](docs/milestone/M02-temporal-integrity.md)
 - [ ] [M03: Visual Quality Assessment](docs/milestone/M03-visual-quality.md)
 - [ ] [M04: Dataset Storage & Packaging](docs/milestone/M04-storage-packaging.md)
 - [ ] [M05: Integrated Pipeline & Benchmark](docs/milestone/M05-integrated-pipeline.md)

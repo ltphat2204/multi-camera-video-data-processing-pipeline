@@ -1,4 +1,4 @@
-# Provisional until it is chosen on the fault set (temporal evaluate).
+# Chosen on the threshold set of the fault cases (temporal evaluate); holds for 4K input.
 # A frame repeats the one before when their mean absolute difference, in gray levels
 # of the shrunk frames, is below this.
-freeze_threshold: 0.01
+freeze_threshold: 0.100833
