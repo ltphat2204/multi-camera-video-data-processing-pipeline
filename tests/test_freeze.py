@@ -60,7 +60,7 @@ def test_frozen_picture_is_a_suspicion_and_motion_is_not(tmp_path):
 
 
 @pytest.mark.parametrize(
-    ("threshold", "intervals"), [(1000, [(0.1, 1.0, 9)]), (1.0e-12, [(0.4, 0.7, 3)])]
+    ("threshold", "intervals"), [(1000, [(0.1, 1.0, 9)]), ("1.0e-12", [(0.4, 0.7, 3)])]
 )
 def test_threshold_comes_from_the_config(tmp_path, threshold, intervals):
     write_inventory(tmp_path, cam02=make_video(tmp_path / "cam02.mp4", *FREEZE))

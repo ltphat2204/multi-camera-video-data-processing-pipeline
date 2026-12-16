@@ -143,6 +143,32 @@ Có phát hiện mức `error` thì lệnh vẫn xử lý hết mọi take, ghi 
 | `timestamp_s` | Như Manifest frame; trống nếu thiếu PTS |
 | `mean_abs_diff` | Chênh lệch với frame liền trước, tính bằng mức xám 0–255; trống ở frame đầu của mẫu |
 
+Tạo tập đối chứng có lỗi biết trước từ bản 448px của tập con, theo [`configs/faults.yaml`](configs/faults.yaml):
+
+```
+uv run python -m src.faults build
+```
+
+Mỗi ca là một take giả tên `case_<mã>`, gồm đủ camera của take nguồn, có đúng một lỗi ở một camera hoặc không có lỗi. Mọi camera được mã hóa lại như nhau, với time base 1/1000000. Lệnh đối chiếu MD5 của mọi video nguồn với manifest nguồn và không tạo gì nếu có file sai; lệnh cũng từ chối ghi vào `data/raw/`. Dùng `--config`, `--subset`, `--output-dir` và `--labels-dir` để đổi đường dẫn.
+
+- `data/faults/<ca>/<camera>.mp4` và `data/faults/inventory.csv`: đầu vào của QA, cùng cấu trúc với `data/inventory.csv`. Ca camera thiếu vẫn có dòng trong inventory nhưng không có file, nên lệnh `frames build` sau báo `missing_file` và trả exit 1:
+
+  ```
+  uv run python -m src.frames build --inventory data/faults/inventory.csv --output-dir outputs/faults
+  ```
+
+- `data/fault_labels/labels.csv`: chỉ dùng để đánh giá. Cột gồm `take_id` (tên ca), `source_take_id`, `camera_id`, `fault_type`, `level`, `start_s`, `end_s`, `split`. `split` là `threshold` (ca từ `threshold_take`, dùng để chọn ngưỡng) hoặc `evaluation`.
+
+| `fault_type` | `level` | Khoảng `[start_s, end_s)`, theo giây trên trục thời gian của video nguồn |
+| --- | --- | --- |
+| `missing_camera` | trống | Cả video |
+| `frame_gap` | số frame bị mất | Từ frame mất đầu tiên đến frame còn lại kế tiếp |
+| `freeze` | số frame lặp lại frame ngay trước đoạn | Từ frame lặp đầu tiên đến frame bình thường kế tiếp |
+| `offset` | ms, cộng vào mọi thời điểm | Cả video |
+| `drift` | ppm, mọi thời điểm nhân với `1 + level/10⁶` | Cả video |
+| `missing_coverage` | số frame bị mất ở đầu hoặc cuối | Đoạn bị mất; `start_s` bằng thời điểm frame đầu nếu mất ở đầu |
+| `clean` | trống | Trống, cùng với `camera_id` |
+
 Chạy test (không cần dữ liệu Ego-Exo4D):
 
 ```
