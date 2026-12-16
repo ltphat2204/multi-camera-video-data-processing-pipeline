@@ -2,9 +2,10 @@ import csv
 import json
 import subprocess
 import sys
+from itertools import pairwise
 
 import pytest
-from test_frames import ROOT, make_video, run_build, write_inventory
+from test_frames import ROOT, make_video, read_frames, run_build, write_inventory
 
 COLUMNS = [
     "take_id", "reference_camera_id", "reference_frame_index",
@@ -310,9 +311,22 @@ def test_frame_gaps_are_attributed_to_the_camera_that_lost_them(tmp_path):
 
 def test_rounded_pts_are_not_frame_gaps(tmp_path):
     # 30 fps in a 1/1000 time base gives steps of both 33 and 34 ms
-    video = make_video(tmp_path / "video.mp4", "-vf", "fps=30")
+    # Retimed, not fps=30: repeated frames would be reported as frozen
+    video = make_video(
+        tmp_path / "video.mp4",
+        *(
+            "-vf",
+            "settb=1/1000,setpts=N*1000/30",
+            "-fps_mode",
+            "passthrough",
+            "-enc_time_base",
+            "1/1000",
+        ),
+    )
     write_inventory(tmp_path, cam01=video, cam02=video)
     run_build(tmp_path)
+    pts = [int(row["pts"]) for row in read_frames(tmp_path)[:10]]
+    assert {later - time for time, later in pairwise(pts)} == {33, 34}
 
     result = run_temporal(tmp_path)
 

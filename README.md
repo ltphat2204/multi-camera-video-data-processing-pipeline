@@ -125,7 +125,7 @@ Frame thiếu PTS không được ghép nhưng vẫn có dòng `unmatched`, vớ
 `temporal_report.json` có `takes`, mỗi take gồm `take_id`, `reference_camera_id`, `tolerance_s` và:
 
 - `cameras`: `frames` (số frame), `matched_frames` và `matched_ratio` (số và tỷ lệ frame có đối ứng; với camera tham chiếu là frame ghép được với ít nhất một camera), `coverage` (`start_s`, `end_s` của frame có PTS), `delta_s` (`first`, `last`, `median`, `max_abs` theo thứ tự thời gian; `null` với camera tham chiếu hoặc khi không ghép được frame nào).
-- `findings`: mỗi phát hiện có `camera_id`, `type`, `severity`, khoảng `start_s`–`end_s` và `value` (giá trị ước lượng, `null` nếu không có). Các `type` hiện có, đều ở mức `error`:
+- `findings`: mỗi phát hiện có `camera_id`, `type`, `severity`, khoảng `start_s`–`end_s` và `value` (giá trị ước lượng, `null` nếu không có). Các `type` mức `error` (`freeze`, mức `suspicion`, được mô tả bên dưới):
   - `missing_camera`: camera trong inventory không có frame nào có PTS; khoảng là coverage của camera tham chiếu.
   - `frame_gap`: mất frame ở giữa. Khoảng `[start_s, end_s)` từ thời điểm của frame mất đầu tiên (PTS frame trước cộng một chu kỳ) đến PTS của frame còn lại kế tiếp; `value` là số frame mất ước lượng, bằng bước timestamp chia chu kỳ frame (làm tròn) trừ 1, nên làm tròn PTS không bị tính. Chu kỳ là trung vị bước timestamp của chính camera đó. Frame thiếu PTS nằm trong khoảng không bị tính là mất.
   - `duplicate_pts`: hai frame liền nhau có cùng PTS; `start_s` bằng `end_s`. Nếu thời điểm lặp để lại chỗ trống thì có thêm `frame_gap`.
