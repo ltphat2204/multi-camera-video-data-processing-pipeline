@@ -100,6 +100,59 @@ def scan_steps(camera, frames):
     return findings, normal
 
 
+def timing_findings(camera, span, base, tolerance):
+    """Compare one camera with the take, both as (first, last, mean normal step)."""
+    first, last, step = span
+    base_first, base_last, base_step = base
+    late, late_end = first - base_first, last - base_last
+    if step and base_step:
+        ratio = step / base_step - 1
+        # The rhythm differs and the ends have moved apart, not only the step size
+        accumulated = ratio * (base_last - base_first)
+        if min(abs(accumulated), abs(late_end - late)) > tolerance:
+            return [finding(camera, "drift", first, last, float(ratio * 10**6))]
+    if min(abs(late), abs(late_end)) > tolerance and abs(late_end - late) <= tolerance:
+        # Milliseconds, positive when the camera is late
+        return [finding(camera, "offset", first, last, float((late + late_end) * 500))]
+    findings = []
+    if late > tolerance:
+        found = finding(camera, "missing_coverage", base_first, first)
+        findings.append(found | {"at": "start"})
+    if late_end < -tolerance:
+        # Like frame gaps, up to where the next frame would have been
+        period = base_step or 0
+        found = finding(camera, "missing_coverage", last + period, base_last + period)
+        findings.append(found | {"at": "end"})
+    return findings
+
+
+def median_known(values):
+    known = [value for value in values if value is not None]
+    return statistics.median(known) if known else None
+
+
+def compare_timing(spans, tolerance):
+    """Attribute timing faults to the cameras that leave the median of the take."""
+    if len(spans) == 2:
+        # Either camera may be the wrong one. Each shows the other's short end
+        (a, base), (b, span) = spans.items()
+        found = timing_findings(b, span, base, tolerance)
+        found += [
+            other
+            for other in timing_findings(a, base, span, tolerance)
+            if other["type"] == "missing_coverage"
+        ]
+        return [other | {"camera_id": None, "cameras": [a, b]} for other in found]
+    if len(spans) < 2:
+        return []
+    base = tuple(map(median_known, zip(*spans.values())))
+    return [
+        found
+        for camera, span in spans.items()
+        for found in timing_findings(camera, span, base, tolerance)
+    ]
+
+
 def summarize(deltas):
     if not deltas:
         return None
@@ -223,7 +276,7 @@ def compare_take(take_id, cameras):
             if j not in used
         ]
 
-    summaries, findings = [], []
+    summaries, findings, spans = [], [], {}
     for camera, frames in cameras.items():
         deltas = []
         if camera == reference:
@@ -251,11 +304,22 @@ def compare_take(take_id, cameras):
         if not times:
             span = timed.get(reference) or [None]
             findings.append(finding(camera, "missing_camera", span[0], span[-1]))
-        findings += scan_steps(camera, frames)[0]
+        found, normal = scan_steps(camera, frames)
+        findings += found
+        if times:
+            step = statistics.mean(normal) if normal else None
+            spans[camera] = times[0], times[-1], step
+
+    findings += compare_timing(spans, tolerance)
     report = {
         "take_id": take_id,
         "reference_camera_id": reference,
         "tolerance_s": float(tolerance),
+        "timing_limit": "fewer_than_two_cameras"
+        if len(spans) < 2
+        else "two_cameras"
+        if len(spans) == 2
+        else None,
         "cameras": summaries,
         "findings": findings,
     }
@@ -314,7 +378,8 @@ def build(inventory, output_dir, config):
     errors = 0
     for report in reports:
         for finding in report["findings"]:
-            sample = f"{report['take_id']}/{finding['camera_id']}"
+            cameras = finding["camera_id"] or "+".join(finding["cameras"])
+            sample = f"{report['take_id']}/{cameras}"
             print(f"{sample}: {finding['type']} ({finding['severity']})")
             errors += finding["severity"] == "error"
     print(f"{alignment}: {len(rows)} rows")

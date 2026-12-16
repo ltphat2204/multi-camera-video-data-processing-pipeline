@@ -67,6 +67,7 @@ def test_clean_cameras_are_matched_frame_by_frame(tmp_path):
         "take_id": "take_a",
         "reference_camera_id": "cam02",
         "tolerance_s": 0.05,
+        "timing_limit": None,
         "cameras": [
             {
                 "camera_id": camera,
@@ -163,7 +164,8 @@ def test_tolerance_follows_the_frame_rate(tmp_path, rate, tolerance, matches, de
 
     result = run_temporal(tmp_path)
 
-    assert result.returncode == 0, result.stderr
+    # At 25 fps the same delay is over the tolerance, so it is also an offset
+    assert result.returncode == (rate == 25), result.stderr
     [take] = read_report(tmp_path)["takes"]
     assert take["tolerance_s"] == tolerance
     rows = read_alignment(tmp_path)
@@ -440,7 +442,8 @@ def test_capture_delta_is_blank_when_the_timesync_cannot_be_used(tmp_path):
 
     result = run_temporal(tmp_path)
 
-    assert result.returncode == 0, result.stderr
+    # cam02 is one frame short, which is also missing coverage
+    assert result.returncode == 1, result.stderr
     rows = read_alignment(tmp_path)
     filled = {
         camera: [
@@ -455,3 +458,114 @@ def test_capture_delta_is_blank_when_the_timesync_cannot_be_used(tmp_path):
     assert [camera["capture_limit"] for camera in take["cameras"]] == [
         None, "row_count_mismatch", "missing_values", "no_timesync"
     ]  # fmt: skip
+
+
+def timing_findings(tmp_path, faulty, *options):
+    """Run a three-camera take of 10 frames at 10 fps with one camera altered."""
+    clean = make_video(tmp_path / "clean.mp4")
+    videos = dict.fromkeys(("cam01", "cam02", "cam03"), clean)
+    videos[faulty] = make_video(tmp_path / "faulty.mp4", *options)
+    write_inventory(tmp_path, **videos)
+    run_build(tmp_path)
+
+    result = run_temporal(tmp_path)
+
+    assert result.returncode == 1, result.stderr
+    [take] = read_report(tmp_path)["takes"]
+    assert take["timing_limit"] is None
+    for found in take["findings"]:
+        assert f"take_a/{faulty}: {found['type']} (error)" in result.stdout
+    return take["findings"]
+
+
+# cam01 is the reference
+@pytest.mark.parametrize("faulty", ["cam02", "cam01"])
+def test_offset_of_whole_frames_is_attributed_to_the_late_camera(tmp_path, faulty):
+    found = timing_findings(tmp_path, faulty, "-output_ts_offset", "0.3")
+
+    assert found == [
+        {
+            "camera_id": faulty,
+            "type": "offset",
+            "severity": "error",
+            "start_s": 0.3,
+            "end_s": 1.2,
+            "value": 300.0,
+        }
+    ]
+    matched = [row for row in read_alignment(tmp_path) if row["status"] == "matched"]
+    assert {row["delta_s"] for row in matched} == {"0.0"}
+
+
+def retimed(filters):
+    options = ["-vf", f"settb=1/1000,{filters}", "-fps_mode", "passthrough"]
+    return [*options, "-enc_time_base", "1/1000"]
+
+
+def test_slower_rhythm_that_accumulates_is_drift_not_offset(tmp_path):
+    # Frames every 110 ms, and late from the first one: the rhythm decides first
+    [found] = timing_findings(tmp_path, "cam02", *retimed("setpts=PTS*1.1+0.3/TB"))
+
+    assert (found["camera_id"], found["type"]) == ("cam02", "drift")
+    assert (found["start_s"], found["end_s"]) == (0.3, 1.29)
+    assert found["value"] == pytest.approx(100_000)  # ppm, positive when slower
+
+
+@pytest.mark.parametrize(
+    ("kept", "at", "start", "end"),
+    [("gte(n,3)", "start", 0.0, 0.3), ("lt(n,7)", "end", 0.7, 1.0)],
+)
+def test_one_short_end_is_missing_coverage(tmp_path, kept, at, start, end):
+    found = timing_findings(tmp_path, "cam03", *retimed(f"select='{kept}'"))
+
+    assert found == [
+        {
+            "camera_id": "cam03",
+            "type": "missing_coverage",
+            "severity": "error",
+            "start_s": start,
+            "end_s": end,
+            "value": None,
+            "at": at,
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "kind", "value"),
+    [
+        ([], ["-output_ts_offset", "0.3"], "offset", 300.0),
+        ([], retimed("select='lt(n,7)'"), "missing_coverage", None),
+        # The longer camera comes second: the short one is still noticed
+        (retimed("select='lt(n,7)'"), [], "missing_coverage", None),
+    ],
+)
+def test_two_cameras_that_disagree_blame_neither(tmp_path, first, second, kind, value):
+    write_inventory(
+        tmp_path,
+        cam01=make_video(tmp_path / "cam01.mp4", *first),
+        cam02=make_video(tmp_path / "cam02.mp4", *second),
+    )
+    run_build(tmp_path)
+
+    result = run_temporal(tmp_path)
+
+    assert result.returncode == 1, result.stderr
+    assert f"take_a/cam01+cam02: {kind} (error)" in result.stdout
+    [take] = read_report(tmp_path)["takes"]
+    assert take["timing_limit"] == "two_cameras"
+    [found] = take["findings"]
+    assert (found["camera_id"], found["cameras"]) == (None, ["cam01", "cam02"])
+    assert (found["type"], found["value"]) == (kind, value)
+
+
+def test_one_usable_camera_cannot_be_compared(tmp_path):
+    write_inventory(tmp_path, cam01=make_video(tmp_path / "cam01.mp4"))
+    run_build(tmp_path)
+
+    result = run_temporal(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    [take] = read_report(tmp_path)["takes"]
+    assert take["timing_limit"] == "fewer_than_two_cameras"
+    assert take["findings"] == []

@@ -123,13 +123,26 @@ Lệnh nhận `--inventory` và `--output-dir` như `frames build`, và đọc M
 
 Frame thiếu PTS không được ghép nhưng vẫn có dòng `unmatched`, với timestamp để trống.
 
-`temporal_report.json` có `takes`, mỗi take gồm `take_id`, `reference_camera_id`, `tolerance_s` và:
+`temporal_report.json` có `takes`, mỗi take gồm `take_id`, `reference_camera_id`, `tolerance_s`, `timing_limit` (xem bên dưới) và:
 
 - `cameras`: `frames` (số frame), `matched_frames` và `matched_ratio` (số và tỷ lệ frame có đối ứng; với camera tham chiếu là frame ghép được với ít nhất một camera), `coverage` (`start_s`, `end_s` của frame có PTS), `delta_s` (`first`, `last`, `median`, `max_abs` theo thứ tự thời gian; `null` với camera tham chiếu hoặc khi không ghép được frame nào), `capture_delta_s` (cùng dạng, tính trên `capture_delta_s` của các cặp đã ghép) và `capture_limit` (lý do cột này trống ở một phần hoặc toàn bộ; `null` nếu không có giới hạn).
 - `findings`: mỗi phát hiện có `camera_id`, `type`, `severity`, khoảng `start_s`–`end_s` và `value` (giá trị ước lượng, `null` nếu không có). Các `type` mức `error` (`freeze`, mức `suspicion`, được mô tả bên dưới):
   - `missing_camera`: camera trong inventory không có frame nào có PTS; khoảng là coverage của camera tham chiếu.
   - `frame_gap`: mất frame ở giữa. Khoảng `[start_s, end_s)` từ thời điểm của frame mất đầu tiên (PTS frame trước cộng một chu kỳ) đến PTS của frame còn lại kế tiếp; `value` là số frame mất ước lượng, bằng bước timestamp chia chu kỳ frame (làm tròn) trừ 1, nên làm tròn PTS không bị tính. Chu kỳ là trung vị bước timestamp của chính camera đó. Frame thiếu PTS nằm trong khoảng không bị tính là mất.
   - `duplicate_pts`: hai frame liền nhau có cùng PTS; `start_s` bằng `end_s`. Nếu thời điểm lặp để lại chỗ trống thì có thêm `frame_gap`.
+  - `offset`, `drift`, `missing_coverage`: lệch thời gian của cả camera, được mô tả ngay dưới đây.
+
+Với mỗi camera có frame có PTS, lệnh so thời điểm frame đầu, frame cuối và nhịp frame (trung bình các bước bình thường, không tính frame gap, `duplicate_pts` và bước qua frame thiếu PTS) với trung vị các camera trong take, kể cả camera tham chiếu. Ngưỡng là `tolerance_s`. Camera lệch khỏi số đông bị quy lỗi, kể cả khi đó là camera tham chiếu. Xét theo thứ tự:
+
+| `type` | Điều kiện | `value` | Khoảng |
+| --- | --- | --- | --- |
+| `drift` | Nhịp khác đến mức tích lũy vượt ngưỡng trong thời lượng take, và độ lệch ở đầu và cuối chênh nhau vượt ngưỡng | ppm, `(nhịp camera / nhịp trung vị - 1) × 10⁶`; dương là PTS bị giãn ra (các bước dài hơn) | Coverage của camera |
+| `offset` | Đầu và cuối cùng lệch một lượng vượt ngưỡng (hai độ lệch chênh nhau không quá ngưỡng) | ms, trung bình độ lệch đầu và cuối; dương là camera muộn | Coverage của camera |
+| `missing_coverage` | Bắt đầu muộn hoặc kết thúc sớm quá ngưỡng; mỗi đầu một phát hiện, `at` là `start` hoặc `end` | `null` | Đoạn bị thiếu, nửa mở `[start_s, end_s)` |
+
+Take chỉ còn hai camera thì không biết bên nào sai: `timing_limit` là `two_cameras`, phát hiện có `camera_id` là `null` và `cameras` liệt kê cả hai, `value` tính camera thứ hai so với camera thứ nhất (theo thứ tự inventory). Còn ít hơn hai camera thì không so được: `timing_limit` là `fewer_than_two_cameras`. Các trường hợp khác `timing_limit` là `null`.
+
+Lỗi chỉ được báo cáo, không được hiệu chỉnh trước khi ghép. Offset bằng số nguyên frame vẫn cho `delta_s` bằng 0 ở các dòng đã ghép. **Giới hạn:** QA chỉ dựa vào PTS; nếu nội dung của một camera bị lệch nhưng PTS vẫn đều và bắt đầu, kết thúc đúng lúc thì không phát hiện được. Lệch không quá ngưỡng cũng không được báo.
 
 Thời điểm ghi lấy từ timesync của nguồn ([cách tải](data/README.md#tạo-lại)) và chỉ để báo cáo, không dùng để ghép hay gắn cờ:
 
