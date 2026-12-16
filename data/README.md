@@ -50,6 +50,12 @@ Chạy từ gốc repo, sau khi [cài đặt](../README.md#cài-đặt).
    uvx lab22@0.1.4 download egoexo4d -o data/raw/egoexo4d --parts takes --metadata --uids cmu_bike02_4 cmu_bike08_5 georgiatech_covid_14_7 --views exo
    ```
 
+   [Tập đối chứng](../README.md) được tạo từ bản 448px, nằm ở phần tải riêng:
+
+   ```
+   uvx lab22@0.1.4 download egoexo4d -o data/raw/egoexo4d --parts downscaled_takes/448 --uids cmu_bike02_4 cmu_bike08_5 georgiatech_covid_14_7 --views exo
+   ```
+
 3. Lập `data/inventory.csv`. Lệnh đối chiếu MD5 từng video với manifest nguồn và không ghi gì nếu có file thiếu hoặc sai:
 
    ```
@@ -80,4 +86,4 @@ Báo cáo ghi số mẫu hợp lệ, số mẫu lỗi và các take còn dưới
 - `data/faults/`: bản sao video đã chèn lỗi.
 - `data/fault_labels/`: nhãn của các lỗi đó. QA không được đọc thư mục này.
 
-Hai thư mục lỗi được tạo khi milestone M02 và M03 cần.
+Hai thư mục lỗi được tạo khi milestone M02 và M03 cần; M02 tạo chúng bằng `uv run python -m src.faults build`.
