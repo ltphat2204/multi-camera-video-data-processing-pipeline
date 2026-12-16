@@ -8,6 +8,7 @@ from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
 
+from src import freeze
 from src.check import load_frames
 from src.frames import COLUMNS as FRAME_COLUMNS
 from src.inventory import load_inventory
@@ -153,25 +154,47 @@ def compare_take(take_id, cameras):
     return rows, report
 
 
-def build(inventory, output_dir):
-    takes = {}
+def build(inventory, output_dir, config):
+    threshold = freeze.load_threshold(config)
+    takes, uris = {}, {}
     for row in load_inventory(inventory):
         takes.setdefault(row["take_id"], []).append(row["camera_id"])
+        uris[row["take_id"], row["camera_id"]] = row["uri"]
     samples = load_times(output_dir / "frames.csv")
 
-    rows, reports = [], []
+    rows, reports, differences = [], [], []
     for take_id, cameras in takes.items():
         take_rows, report = compare_take(
             take_id, {camera: samples.get((take_id, camera), []) for camera in cameras}
         )
         rows += take_rows
         reports.append(report)
+        for summary in report["cameras"]:
+            camera = summary["camera_id"]
+            frames = samples.get((take_id, camera))
+            if not frames:
+                continue
+            found, error = freeze.frame_differences(uris[take_id, camera], len(frames))
+            if error:
+                summary["decode_error"] = error
+                print(f"{take_id}/{camera}: decode_error: {error}")
+            differences += [
+                [take_id, camera, index, text(time), difference]
+                for (index, time), difference in zip(frames, found)
+            ]
+            report["findings"] += freeze.freeze_findings(
+                camera, frames, found, threshold
+            )
 
     alignment = output_dir / "alignment.csv"
     report_path = output_dir / "temporal_report.json"
+    diffs_path = output_dir / "frame_diffs.csv"
     try:
         with open(alignment, "w", encoding="utf-8", newline="") as file:
             csv.writer(file, lineterminator="\n").writerows([COLUMNS, *rows])
+        with open(diffs_path, "w", encoding="utf-8", newline="") as file:
+            writer = csv.writer(file, lineterminator="\n")
+            writer.writerows([freeze.COLUMNS, *differences])
         report_path.write_text(
             json.dumps({"takes": reports}, indent=2, ensure_ascii=False) + "\n",
             encoding="utf-8",
@@ -186,6 +209,7 @@ def build(inventory, output_dir):
             print(f"{sample}: {finding['type']} ({finding['severity']})")
             errors += finding["severity"] == "error"
     print(f"{alignment}: {len(rows)} rows")
+    print(f"{diffs_path}: {len(differences)} frames")
     print(f"{report_path}: {len(reports)} takes, {errors} errors")
     if errors:
         sys.exit(1)
@@ -197,11 +221,12 @@ def main():
     command = commands.add_parser("build", help="match the frames of each take")
     command.add_argument("--inventory", default="data/inventory.csv")
     command.add_argument("--output-dir", type=Path, default="outputs")
+    command.add_argument("--config", default="configs/temporal.yaml")
     args = parser.parse_args()
     # Windows pipes may use a code page that cannot encode every video path
     sys.stdout.reconfigure(errors="backslashreplace")
 
-    build(args.inventory, args.output_dir)
+    build(args.inventory, args.output_dir, args.config)
 
 
 if __name__ == "__main__":
