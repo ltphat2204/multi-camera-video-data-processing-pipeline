@@ -37,7 +37,9 @@ def test_clean_video_passes_and_every_frame_is_scored(tmp_path):
     result = run_visual(tmp_path)
 
     assert result.returncode == 0, result.stderr
-    assert read_report(tmp_path) == {
+    report = read_report(tmp_path)
+    assert report["takes"][0]["cameras"][0].pop("usual_sharpness") > 0
+    assert report == {
         "takes": [
             {
                 "take_id": "take_a",
@@ -49,7 +51,7 @@ def test_clean_video_passes_and_every_frame_is_scored(tmp_path):
     rows = read_scores(tmp_path)
     assert list(rows[0]) == [
         "take_id", "camera_id", "frame_index", "timestamp_s",
-        "brightness", "black_ratio", "clipped_ratio",
+        "brightness", "black_ratio", "clipped_ratio", "sharpness",
     ]  # fmt: skip
     assert [(row["frame_index"], row["timestamp_s"]) for row in rows] == [
         (str(index), str(index / 10)) for index in range(10)
@@ -234,7 +236,8 @@ def test_error_finding_fails_a_sample_that_was_not_fully_decoded(tmp_path):
 def test_thresholds_come_from_the_config(tmp_path):
     config = tmp_path / "config.yaml"
     config.write_text(
-        "underexposed_threshold: 10\noverexposed_threshold: 100\n", encoding="utf-8"
+        "underexposed_threshold: 10\noverexposed_threshold: 100\nblur_threshold: 0.4\n",
+        encoding="utf-8",
     )
     video = make_painted_video(tmp_path / "cam01.mp4", ("0x141414", 3, 5))
 
@@ -249,9 +252,11 @@ def test_thresholds_come_from_the_config(tmp_path):
     "content",
     [
         None,
-        "underexposed_threshold: 40\n",
-        "underexposed_threshold: 40\noverexposed_threshold: high\n",
-        "underexposed_threshold: 40\noverexposed_threshold: 300\n",
+        "underexposed_threshold: 40\nblur_threshold: 0.4\n",
+        "underexposed_threshold: 40\noverexposed_threshold: high\nblur_threshold: 0.4\n",
+        "underexposed_threshold: 40\noverexposed_threshold: 300\nblur_threshold: 0.4\n",
+        "underexposed_threshold: 40\noverexposed_threshold: 215\n",
+        "underexposed_threshold: 40\noverexposed_threshold: 215\nblur_threshold: 1\n",
         "underexposed_threshold: [\n",
     ],
 )
@@ -346,10 +351,87 @@ def test_sheet_is_removed_when_findings_are_gone_and_m01_sheet_is_kept(tmp_path)
 
     config = tmp_path / "config.yaml"
     config.write_text(
-        "underexposed_threshold: 10\noverexposed_threshold: 200\n", encoding="utf-8"
+        "underexposed_threshold: 10\noverexposed_threshold: 200\nblur_threshold: 0.4\n",
+        encoding="utf-8",
     )
     result = run_visual(tmp_path, "--config", str(config))
 
     assert result.returncode == 0, result.stderr
     assert not sheet_path(tmp_path).exists()
     assert first_sheet.read_bytes() == original
+
+
+def checker(cell=4, contrast=60, level=128):
+    """A still, sharp checkerboard; geq expression of its gray level."""
+    return f"{level}+{contrast}*(2*mod(floor(X/{cell})+floor(Y/{cell}),2)-1)"
+
+
+def make_textured_video(path, *filters, lum=checker()):
+    """Two seconds of a still pattern at 10 fps, then the filters."""
+    command = ["ffmpeg", "-v", "error", "-f", "lavfi"]
+    command += ["-i", "color=gray:duration=2:size=320x240:rate=10"]
+    command += ["-vf", ",".join([f"format=gray,geq=lum='{lum}'", *filters])]
+    command += ["-c:v", "libx264", "-pix_fmt", "yuv420p"]
+    command += ["-video_track_timescale", "1000", str(path)]
+    subprocess.run(command, check=True)
+    return path
+
+
+def during(first, last):
+    return f"enable='between(n,{first},{last})'"
+
+
+def test_gaussian_and_motion_blur_intervals_are_blur_suspicions(tmp_path):
+    video = make_textured_video(
+        tmp_path / "cam01.mp4",
+        f"gblur=sigma=2:{during(3, 5)}",
+        f"dblur=angle=0:radius=10:{during(12, 14)}",
+    )
+
+    result = build_visual(tmp_path, video)
+
+    assert result.returncode == 0, result.stderr
+    verdict, findings = read_take(tmp_path)
+    assert verdict == "review"
+    assert intervals(findings) == [
+        ("blur", "suspicion", 0.3, 0.6),
+        ("blur", "suspicion", 1.2, 1.5),
+    ]
+    rows = read_scores(tmp_path)
+    assert float(rows[0]["sharpness"]) == pytest.approx(1, abs=0.1)
+    assert findings[0]["value"] == pytest.approx(float(rows[4]["sharpness"]), rel=0.1)
+    assert findings[0]["value"] < 0.2
+    [camera] = read_report(tmp_path)["takes"][0]["cameras"]
+    assert camera["usual_sharpness"] > 0
+
+
+@pytest.mark.parametrize(
+    ("lum", "filters"),
+    [
+        # Dark from 0.5 s on, but as sharp as before
+        (checker(), [f"lutyuv=y=val*0.25:{during(5, 8)}"]),
+        # A few faint lines on a plain surface, the same throughout
+        ("128+12*lt(mod(X,80),2)", []),
+        # An object with a soft edge over half of the picture
+        (checker(), [f"drawbox=w=iw/2:color=0x282828:t=fill:{during(5, 8)}"]),
+    ],
+    ids=["dark", "low texture", "partly covered"],
+)
+def test_sharp_pictures_are_not_blur(tmp_path, lum, filters):
+    video = make_textured_video(tmp_path / "cam01.mp4", *filters, lum=lum)
+
+    result = build_visual(tmp_path, video)
+
+    assert result.returncode == 0, result.stderr
+    _, findings = read_take(tmp_path)
+    assert "blur" not in [finding["type"] for finding in findings]
+
+
+def test_video_without_texture_has_no_sharpness(tmp_path):
+    video = make_painted_video(tmp_path / "cam01.mp4")
+
+    build_visual(tmp_path, video)
+
+    [camera] = read_report(tmp_path)["takes"][0]["cameras"]
+    assert (camera["verdict"], camera["usual_sharpness"]) == ("pass", 0)
+    assert {row["sharpness"] for row in read_scores(tmp_path)} == {""}
