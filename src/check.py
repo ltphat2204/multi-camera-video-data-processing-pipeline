@@ -9,27 +9,40 @@ from src.inventory import load_inventory
 from src.smoke import require_tools
 
 
-def load_frames(path, columns):
-    """Read the frame manifest rows of each sample, in file order."""
-    samples = {}
+def read_csv(path, columns, parse):
+    """Return parse(row) of every row of a CSV with exactly these columns."""
     try:
         with open(path, encoding="utf-8", newline="") as file:
             reader = csv.DictReader(file)
             if reader.fieldnames != columns:
                 sys.exit(f"Invalid {path}: columns must be {','.join(columns)}")
-            for frame in reader:
-                line = reader.line_num
-                if None in frame or None in frame.values():
-                    sys.exit(f"Invalid {path}: malformed line {line}")
+            rows = []
+            for row in reader:
                 try:
-                    int(frame["frame_index"]), int(frame["pts"] or 0)
-                    float(frame["timestamp_s"] or 0)
+                    if None in row or None in row.values():
+                        raise ValueError("wrong number of cells")
+                    rows.append(parse(row))
                 except ValueError as error:
-                    sys.exit(f"Invalid {path}: line {line}: {error}")
-                sample = frame["take_id"], frame["camera_id"]
-                samples.setdefault(sample, []).append(frame)
-    except (OSError, ValueError, csv.Error) as error:
+                    sys.exit(f"Invalid {path}: line {reader.line_num}: {error}")
+    except OSError as error:
+        sys.exit(f"Cannot read {path}: {error.strerror}")
+    except (UnicodeDecodeError, csv.Error) as error:
         sys.exit(f"Cannot read {path}: {error}")
+    return rows
+
+
+def load_frames(path, columns):
+    """Read the frame manifest rows of each sample, in file order."""
+
+    def parse(frame):
+        int(frame["frame_index"]), int(frame["pts"] or 0)
+        float(frame["timestamp_s"] or 0)
+        return frame
+
+    samples = {}
+    for frame in read_csv(path, columns, parse):
+        sample = frame["take_id"], frame["camera_id"]
+        samples.setdefault(sample, []).append(frame)
     return samples
 
 

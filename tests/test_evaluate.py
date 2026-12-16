@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 
@@ -35,6 +36,8 @@ def write_inputs(tmp_path, labels, findings, diffs=()):
     (tmp_path / "results").mkdir(exist_ok=True)
     text = "\n".join([LABELS, *labels]) + "\n"
     (tmp_path / "labels/labels.csv").write_text(text, encoding="utf-8")
+    # Only its age matters: written by frames build, between the labels and the report
+    (tmp_path / "results/frames.csv").write_text("", encoding="utf-8")
     takes = [
         {"take_id": case, "cameras": [{"camera_id": "cam01"}], "findings": entries}
         for case, entries in findings.items()
@@ -275,3 +278,20 @@ def test_samples_that_could_not_be_decoded_are_named(tmp_path):
     assert result.returncode == 0, result.stderr
     assert "a/cam01: decode_error" in result.stdout
     assert read_evaluation(tmp_path)["decode_errors"] == ["a/cam01"]
+
+
+@pytest.mark.parametrize(
+    "newer", ["labels/labels.csv", "results/frames.csv"], ids=["faults", "frames"]
+)
+def test_results_older_than_their_inputs_are_not_scored(tmp_path, newer):
+    write_inputs(tmp_path, [label("a", "clean")], {"a": []})
+    path = tmp_path / newer
+    later = (tmp_path / "results/temporal_report.json").stat().st_mtime + 60
+    os.utime(path, (later, later))
+
+    result = evaluate(tmp_path)
+
+    assert result.returncode == 1
+    [error] = result.stderr.splitlines()
+    assert path.name in error and "older" in error
+    assert not (tmp_path / "results/temporal_evaluation.json").exists()

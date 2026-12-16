@@ -71,3 +71,19 @@ _Avoid_: Frame gap, offset
 **Đứng hình**:
 Đoạn có các frame liền nhau gần như giống hệt nhau dù **Thời điểm trình chiếu** vẫn tăng. Chỉ là nghi vấn, vì cảnh tĩnh thật cũng có thể như vậy.
 _Avoid_: Duplicate frame, frame trùng
+
+**Phát hiện**:
+Một điều bất thường mà QA ghi nhận ở một **Camera** (hoặc một cặp camera khi không biết bên nào sai), kèm loại và khoảng thời gian. Là lỗi chắc chắn hoặc **Nghi vấn**.
+_Avoid_: Cảnh báo, issue
+
+**Nghi vấn**:
+**Phát hiện** mà dữ liệu chưa đủ để kết luận là lỗi, cần người xem lại.
+_Avoid_: Lỗi, cảnh báo
+
+**Tập đối chứng**:
+Các ca tạo từ video đã có, mỗi ca có đúng một lỗi biết trước hoặc không có lỗi, dùng để đánh giá QA.
+_Avoid_: Test set, dữ liệu giả
+
+**Tập chọn ngưỡng**:
+Phần của **Tập đối chứng** chỉ dùng để chọn ngưỡng, tách khỏi các ca dùng để đánh giá.
+_Avoid_: Tập huấn luyện, tập đánh giá

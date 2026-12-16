@@ -11,7 +11,7 @@ Dữ liệu nhiều camera không thể đưa thẳng vào mô hình nếu đị
 ```mermaid
 flowchart LR
     A[Raw recordings] --> B[Inventory]
-    B --> C[Decode / timestamp]
+    B --> C[Decode / thời điểm trình chiếu]
     C --> D[Temporal QA]
     D --> E[Visual QA]
     E --> F[Versioned manifest]
@@ -24,7 +24,7 @@ flowchart LR
 ## Trọng tâm kỹ thuật
 
 - **Thời gian của video:** đọc PTS và time base, không coi số thứ tự frame là thời điểm ghi.
-- **Tính toàn vẹn thời gian:** ghép quan sát giữa các camera theo timestamp; phát hiện frame gap, frame trùng, camera thiếu, offset và drift.
+- **Tính toàn vẹn thời gian:** ghép quan sát giữa các camera theo thời điểm trình chiếu; phát hiện frame gap, frame trùng, camera thiếu, offset và drift.
 - **Chất lượng hình ảnh:** chấm điểm blur và exposure, đánh giá che khuất khi cần, tổng hợp lỗi thành khoảng thời gian.
 - **Đóng gói dữ liệu:** Parquet, manifest có phiên bản, checksum và provenance.
 - **Khả năng chạy lại:** xử lý theo luồng, chạy từ cấu hình, đối chiếu kết quả giữa các lần chạy.
@@ -94,7 +94,7 @@ So sánh PyAV (tắt và bật đa luồng) với OpenCV trên camera đầu ti�
 uv run python -m src.frames benchmark
 ```
 
-Lệnh nhận `--inventory` và `--output-dir` như `build`, và chỉ chạy trên Windows. Mỗi chế độ đọc hết video và xuất BGR, chạy 3 lần trong tiến trình riêng. `decode_s` (gồm cả mở file) và `peak_rss_bytes` (gồm cả thư viện đã nạp) là trung vị. OpenCV chạy với số luồng mặc định; nó bỏ độ lệch đầu stream và trả 0 khi thiếu PTS, nên timestamp của nó có thể khác PyAV.
+Lệnh nhận `--inventory` và `--output-dir` như `build`, và chỉ chạy trên Windows. Mỗi chế độ đọc hết video và xuất BGR, chạy 3 lần trong tiến trình riêng. `decode_s` (gồm cả mở file) và `peak_rss_bytes` (gồm cả thư viện đã nạp) là trung vị. OpenCV chạy với số luồng mặc định; nó bỏ độ lệch đầu stream và trả 0 khi thiếu PTS, nên thời điểm trình chiếu của nó có thể khác PyAV.
 
 Ghép frame giữa các camera của từng take theo thời điểm trình chiếu, ghi bảng ghép (`outputs/alignment.csv`) và báo cáo QA thời gian (`outputs/temporal_report.json`):
 
@@ -104,9 +104,9 @@ uv run python -m src.temporal build
 
 Lệnh nhận `--inventory` và `--output-dir` như `frames build`, và đọc Manifest frame `frames.csv` trong thư mục đó, nên chạy `frames build` trước. Camera trong Manifest frame mà không có trong inventory bị bỏ qua.
 
-- Timestamp là `pts × time_base` tính bằng giây, không trừ thời điểm frame đầu.
+- Thời điểm trình chiếu là `pts × time_base` tính bằng giây, không trừ thời điểm frame đầu.
 - Camera tham chiếu là camera đầu tiên theo thứ tự inventory có ít nhất một frame có PTS.
-- Ghép gần nhất, một-một giữa camera tham chiếu và từng camera còn lại. Tolerance là nửa chu kỳ frame của camera tham chiếu, chu kỳ là trung vị các bước timestamp lớn hơn 0.
+- Ghép gần nhất, một-một giữa camera tham chiếu và từng camera còn lại. Tolerance là nửa chu kỳ frame của camera tham chiếu, chu kỳ là trung vị các bước thời điểm trình chiếu lớn hơn 0.
 
 `alignment.csv` có một dòng cho mỗi cặp (frame tham chiếu, camera còn lại), cộng một dòng cho mỗi frame không có đối ứng của camera còn lại:
 
@@ -121,14 +121,14 @@ Lệnh nhận `--inventory` và `--output-dir` như `frames build`, và đọc M
 | `capture_delta_s` | Thời điểm ghi của frame phía camera còn lại trừ frame phía tham chiếu, tính bằng giây, theo timesync; trống nếu không tính được |
 | `status` | `matched` hoặc `unmatched` |
 
-Frame thiếu PTS không được ghép nhưng vẫn có dòng `unmatched`, với timestamp để trống.
+Frame thiếu PTS không được ghép nhưng vẫn có dòng `unmatched`, với `reference_timestamp_s` hoặc `timestamp_s` để trống.
 
 `temporal_report.json` có `takes`, mỗi take gồm `take_id`, `reference_camera_id`, `tolerance_s`, `timing_limit` (xem bên dưới) và:
 
 - `cameras`: `frames` (số frame), `matched_frames` và `matched_ratio` (số và tỷ lệ frame có đối ứng; với camera tham chiếu là frame ghép được với ít nhất một camera), `coverage` (`start_s`, `end_s` của frame có PTS), `delta_s` (`first`, `last`, `median`, `max_abs` theo thứ tự thời gian; `null` với camera tham chiếu hoặc khi không ghép được frame nào), `capture_delta_s` (cùng dạng, tính trên `capture_delta_s` của các cặp đã ghép) và `capture_limit` (lý do cột này trống ở một phần hoặc toàn bộ; `null` nếu không có giới hạn).
 - `findings`: mỗi phát hiện có `camera_id`, `type`, `severity`, khoảng `start_s`–`end_s` và `value` (giá trị ước lượng, `null` nếu không có). Các `type` mức `error` (`freeze`, mức `suspicion`, được mô tả bên dưới):
-  - `missing_camera`: camera trong inventory không có frame nào có PTS; khoảng là coverage của camera tham chiếu.
-  - `frame_gap`: mất frame ở giữa. Khoảng `[start_s, end_s)` từ thời điểm của frame mất đầu tiên (PTS frame trước cộng một chu kỳ) đến PTS của frame còn lại kế tiếp; `value` là số frame mất ước lượng, bằng bước timestamp chia chu kỳ frame (làm tròn) trừ 1, nên làm tròn PTS không bị tính. Chu kỳ là trung vị bước timestamp của chính camera đó. Frame thiếu PTS nằm trong khoảng không bị tính là mất.
+  - `missing_camera`: camera trong inventory không có frame nào có PTS; khoảng là coverage của camera tham chiếu, `null` nếu take không có camera tham chiếu.
+  - `frame_gap`: mất frame ở giữa. Khoảng `[start_s, end_s)` từ thời điểm của frame mất đầu tiên (PTS frame trước cộng một chu kỳ, thêm một chu kỳ cho mỗi frame thiếu PTS nằm giữa) đến PTS của frame còn lại kế tiếp; `value` là số frame mất ước lượng, bằng bước thời điểm trình chiếu chia chu kỳ frame (làm tròn) trừ 1, nên làm tròn PTS không bị tính. Chu kỳ là trung vị bước thời điểm trình chiếu của chính camera đó. Frame thiếu PTS nằm trong khoảng không bị tính là mất.
   - `duplicate_pts`: hai frame liền nhau có cùng PTS; `start_s` bằng `end_s`. Nếu thời điểm lặp để lại chỗ trống thì có thêm `frame_gap`.
   - `offset`, `drift`, `missing_coverage`: lệch thời gian của cả camera, được mô tả ngay dưới đây.
 
@@ -154,18 +154,18 @@ Thời điểm ghi lấy từ timesync của nguồn ([cách tải](data/README.
 | `capture_limit` | Ý nghĩa |
 | --- | --- |
 | `no_timesync` | Không có timesync đọc được cho take, hoặc không có cột của camera |
-| `row_count_mismatch` | Số dòng của take khác số frame của camera |
+| `row_count_mismatch` | Số dòng của take khác số frame của camera; camera không có frame nào thì không tính |
 | `missing_values` | Timesync thiếu giá trị |
 
 Camera tham chiếu có giới hạn thì các camera khác, nếu không có giới hạn riêng, ghi giới hạn đó.
 
-Có phát hiện mức `error` thì lệnh vẫn xử lý hết mọi take, ghi đủ kết quả rồi trả exit 1. Inventory hoặc Manifest frame thiếu hay sai cấu trúc thì dừng ngay với exit 1.
+Có phát hiện mức `error` hoặc mẫu có `decode_error` (xem bên dưới) thì lệnh vẫn xử lý hết mọi take, ghi đủ kết quả rồi trả exit 1. Inventory hoặc Manifest frame thiếu hay sai cấu trúc thì dừng ngay với exit 1.
 
 `temporal build` cũng giải mã một lượt từng mẫu có trong Manifest frame để tìm đứng hình (`freeze`). Frame xám được thu nhỏ về 160×90, rồi so trung bình chênh lệch tuyệt đối với frame liền trước. Frame là frame lặp khi chênh lệch dưới `freeze_threshold` trong [`configs/temporal.yaml`](configs/temporal.yaml) (chọn file khác bằng `--config`) và PTS vẫn tăng. Giá trị hiện tại là **tạm thời** cho đến khi được chọn trên tập đối chứng.
 
 - Các frame lặp liền nhau gộp thành một phát hiện mức `suspicion`, vì cảnh tĩnh thật cũng có thể như vậy. Chỉ có nghi vấn thì exit 0.
-- Khoảng là nửa mở `[start_s, end_s)`: từ frame lặp đầu tiên đến frame khác tiếp theo; không có frame đó thì kết thúc sau frame lặp cuối một bước timestamp. `value` là số frame lặp.
-- Mẫu không giải mã được hết (file mất, hỏng giữa chừng, hoặc số frame khác Manifest frame) được ghi `decode_error` ở mục camera trong báo cáo. Lệnh vẫn kiểm tra phần đã đọc và các mẫu còn lại; lỗi này không đổi exit code. Lệnh không kiểm tra lại checksum của video.
+- Khoảng là nửa mở `[start_s, end_s)`: từ frame lặp đầu tiên đến frame khác tiếp theo; không có frame đó thì kết thúc sau frame lặp cuối một bước thời điểm trình chiếu. `value` là số frame lặp.
+- Mẫu không giải mã được hết (file mất, hỏng giữa chừng, hoặc số frame khác Manifest frame) được ghi `decode_error` ở mục camera trong báo cáo. Lệnh vẫn kiểm tra phần đã đọc và các mẫu còn lại, ghi đủ kết quả rồi trả exit 1. Lệnh không kiểm tra lại checksum của video.
 
 `outputs/frame_diffs.csv` giữ chênh lệch từng frame, để chọn ngưỡng mà không phải giải mã lại. Mỗi frame đã giải mã có trong Manifest frame là một dòng, theo thứ tự inventory rồi `frame_index`:
 
@@ -181,7 +181,7 @@ Tạo tập đối chứng có lỗi biết trước từ bản 448px của tậ
 uv run python -m src.faults build
 ```
 
-Mỗi ca là một take giả tên `case_<mã>`, gồm đủ camera của take nguồn, có đúng một lỗi ở một camera hoặc không có lỗi. Mọi camera được mã hóa lại như nhau, với time base 1/1000000. Lệnh đối chiếu MD5 của mọi video nguồn với manifest nguồn và không tạo gì nếu có file sai; lệnh cũng từ chối ghi vào `data/raw/`. Dùng `--config`, `--subset`, `--output-dir` và `--labels-dir` để đổi đường dẫn.
+Mỗi ca là một take giả tên `case_<mã>`, gồm đủ camera của take nguồn, có đúng một lỗi ở một camera hoặc không có lỗi. Mọi camera được mã hóa lại như nhau, với time base 1/1000000. Lệnh đối chiếu MD5 của mọi video nguồn với manifest nguồn và không tạo gì nếu có file sai; lệnh cũng từ chối ghi vào `data/raw/`, và từ chối ghi đè `inventory.csv` trong `--output-dir` nếu file đó không do `faults build` tạo. Dùng `--config`, `--subset`, `--output-dir` và `--labels-dir` để đổi đường dẫn.
 
 - `data/faults/<ca>/<camera>.mp4` và `data/faults/inventory.csv`: đầu vào của QA, cùng cấu trúc với `data/inventory.csv`. Ca camera thiếu vẫn có dòng trong inventory nhưng không có file, nên lệnh `frames build` sau báo `missing_file` và trả exit 1:
 
@@ -231,7 +231,7 @@ Lệnh đọc `temporal_report.json` và `frame_diffs.csv` trong `--output-dir` 
 
 Một phát hiện đúng khi cùng ca, đúng camera và đúng loại; `frame_gap` và `freeze` còn phải có IoU với khoảng của nhãn từ 0,5 trở lên. Mỗi nhãn chỉ nhận một phát hiện; mọi phát hiện còn lại là báo động giả, gồm cả phát hiện ở ca sạch, đứng hình tự nhiên và sai loại (sai loại còn tính một bỏ sót). Phát hiện giữa hai camera (`camera_id` là `null`) không chỉ ra camera nào sai nên không bao giờ được tính là đúng.
 
-Đánh giá xong thì exit 0, dù kết quả cao hay thấp. Đầu vào thiếu, sai cấu trúc, hoặc nhãn và báo cáo không cùng danh sách ca thì dừng ngay với exit 1. Kết quả đánh giá chỉ giữ trên máy.
+Đánh giá xong thì exit 0, dù kết quả cao hay thấp. Đầu vào thiếu, sai cấu trúc, hoặc nhãn và báo cáo không cùng danh sách ca thì dừng ngay với exit 1. Lệnh cũng dừng nếu kết quả đã cũ: `labels.csv` mới hơn `frames.csv`, hoặc `frames.csv` mới hơn `temporal_report.json` (theo thời gian sửa file), nên sau `faults build` phải chạy lại cả `frames build` và `temporal build`. Kết quả đánh giá chỉ giữ trên máy.
 
 Chạy test (không cần dữ liệu Ego-Exo4D):
 

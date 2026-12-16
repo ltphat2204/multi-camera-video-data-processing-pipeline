@@ -2,6 +2,7 @@ import argparse
 import csv
 import hashlib
 import os
+import re
 import statistics
 import subprocess
 import sys
@@ -10,7 +11,13 @@ from pathlib import Path
 import av
 
 from src.decoder import decode_frames, timestamp_s
-from src.inventory import COLUMNS, file_digest, load_subset, verified_videos
+from src.inventory import (
+    COLUMNS,
+    file_digest,
+    load_inventory,
+    load_subset,
+    verified_videos,
+)
 from src.smoke import load_config, require_tools
 
 LABEL_COLUMNS = ["take_id", "source_take_id", "camera_id", "fault_type"]
@@ -128,6 +135,14 @@ def refuse_raw(path, source):
             sys.exit(f"Refusing to write to {path}: it is inside the raw data {raw}")
 
 
+def refuse_inventory(path):
+    """Exit if path holds an inventory that an earlier faults build did not write."""
+    if path.exists() and not all(
+        re.fullmatch("case_[0-9a-f]{8}", row["take_id"]) for row in load_inventory(path)
+    ):
+        sys.exit(f"Refusing to overwrite {path}: faults build did not write it")
+
+
 def write_csv(path, columns, rows):
     with open(path, "w", encoding="utf-8", newline="") as file:
         csv.writer(file, lineterminator="\n").writerows([columns, *rows])
@@ -138,6 +153,7 @@ def build(config_path, subset_path, output_dir, labels_dir):
     source, selection = load_subset(subset_path)
     for directory in (output_dir, labels_dir):
         refuse_raw(directory, source)
+    refuse_inventory(output_dir / "inventory.csv")
     threshold_take, cases = load_cases(config_path, selection)
     require_tools()
 

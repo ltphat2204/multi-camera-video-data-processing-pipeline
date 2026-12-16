@@ -1,9 +1,9 @@
-import csv
 import json
 import sys
 from bisect import bisect_right
 
 from src import freeze
+from src.check import read_csv
 from src.faults import LABEL_COLUMNS
 
 TYPES = ["missing_camera", "frame_gap", "freeze", "offset", "drift"]
@@ -11,28 +11,8 @@ TYPES += ["missing_coverage", "duplicate_pts"]  # no case injects the last one
 SPLITS = ["threshold", "evaluation"]
 TIMED = ("frame_gap", "freeze")  # these must also overlap the labelled interval
 ESTIMATED = ("offset", "drift")
-
-
-def read_csv(path, columns, parse):
-    """Return parse(row) of every row of a CSV with exactly these columns."""
-    try:
-        with open(path, encoding="utf-8", newline="") as file:
-            reader = csv.DictReader(file)
-            if reader.fieldnames != columns:
-                sys.exit(f"Invalid {path}: columns must be {','.join(columns)}")
-            rows = []
-            for row in reader:
-                try:
-                    if None in row or None in row.values():
-                        raise ValueError("wrong number of cells")
-                    rows.append(parse(row))
-                except ValueError as error:
-                    sys.exit(f"Invalid {path}: line {reader.line_num}: {error}")
-    except OSError as error:
-        sys.exit(f"Cannot read {path}: {error.strerror}")
-    except (UnicodeDecodeError, csv.Error) as error:
-        sys.exit(f"Cannot read {path}: {error}")
-    return rows
+# Absorbs float and timescale rounding where a value sits exactly on a limit
+ROUNDING = 1e-4
 
 
 def parse_label(row):
@@ -92,8 +72,7 @@ def correct(label, finding):
         finding["type"] == label["fault_type"]
         # A finding between two cameras names none, so it is never right
         and finding["camera_id"] == label["camera_id"]
-        # The margin absorbs float and timescale rounding at exactly one half
-        and (finding["type"] not in TIMED or overlap(label, finding) >= 0.5 - 1e-4)
+        and (finding["type"] not in TIMED or overlap(label, finding) >= 0.5 - ROUNDING)
     )
 
 
@@ -179,7 +158,7 @@ def suggest_threshold(labels, samples):
             if time is None or difference is None:
                 continue
             # The labels are on the source timeline, rounded to the video's timescale
-            if label["start_s"] - 1e-4 <= time < label["end_s"] - 1e-4:
+            if label["start_s"] - ROUNDING <= time < label["end_s"] - ROUNDING:
                 repeats.add(difference)
 
     best = None
@@ -201,6 +180,20 @@ def suggest_threshold(labels, samples):
     return best
 
 
+def refuse_stale(paths):
+    """Exit if a file of the chain is newer than the one made from it."""
+    try:
+        times = [path.stat().st_mtime_ns for path in paths]
+    except OSError as error:
+        sys.exit(f"Cannot read {error.filename}: {error.strerror}")
+    for i in range(1, len(paths)):
+        if times[i - 1] > times[i]:
+            sys.exit(
+                f"{paths[i]} is older than {paths[i - 1]}: "
+                "run frames build and temporal build again"
+            )
+
+
 def evaluate(output_dir, labels_dir):
     labels_path = labels_dir / "labels.csv"
     report_path = output_dir / "temporal_report.json"
@@ -217,6 +210,7 @@ def evaluate(output_dir, labels_dir):
             f"{labels_path} and {report_path} do not list the same cases, "
             f"such as {differing[0]}"
         )
+    refuse_stale([labels_path, output_dir / "frames.csv", report_path])
 
     splits, estimates = score(labels, findings)
     proposal = suggest_threshold(labels, samples)

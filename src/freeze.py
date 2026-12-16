@@ -12,6 +12,21 @@ SIZE = (160, 90)
 COLUMNS = ["take_id", "camera_id", "frame_index", "timestamp_s", "mean_abs_diff"]
 
 
+def float_or_none(time):
+    return None if time is None else float(time)
+
+
+def finding(camera, kind, start, end, value=None, severity="error"):
+    return {
+        "camera_id": camera,
+        "type": kind,
+        "severity": severity,
+        "start_s": float_or_none(start),
+        "end_s": float_or_none(end),
+        "value": value,
+    }
+
+
 def load_threshold(config_path):
     config = load_config(config_path)
     value = config.get("freeze_threshold") if isinstance(config, dict) else None
@@ -62,13 +77,6 @@ def freeze_findings(camera, frames, differences, threshold):
             runs[-1][1] = time
         previous, open_run = time, frozen
     return [
-        {
-            "camera_id": camera,
-            "type": "freeze",
-            "severity": "suspicion",
-            "start_s": float(start),
-            "end_s": float(end),
-            "value": repeats,
-        }
+        finding(camera, "freeze", start, end, repeats, "suspicion")
         for start, end, repeats in runs
     ]

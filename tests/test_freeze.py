@@ -109,7 +109,7 @@ def test_damaged_sample_does_not_stop_the_others(tmp_path, damage):
 
     result = run_temporal(tmp_path)
 
-    assert result.returncode == 0, result.stderr
+    assert result.returncode == 1, result.stderr
     assert "take_a/cam01: decode_error" in result.stdout
     [take] = read_report(tmp_path)["takes"]
     assert take["findings"] == [FROZEN]
@@ -137,3 +137,18 @@ def test_identical_frames_without_advancing_pts_are_not_a_freeze(tmp_path):
         (finding["start_s"], finding["end_s"], finding["value"])
         for finding in take["findings"]
     ] == [(0.4, 0.5, 1)]
+
+
+def test_no_video_left_to_decode_fails_the_build(tmp_path):
+    video = make_video(tmp_path / "video.mp4")
+    write_inventory(tmp_path, cam01=video, cam02=video)
+    run_build(tmp_path)
+    video.unlink()
+
+    result = run_temporal(tmp_path)
+
+    assert result.returncode == 1, result.stderr
+    [take] = read_report(tmp_path)["takes"]
+    assert all("decode_error" in camera for camera in take["cameras"])
+    assert read_diffs(tmp_path) == []
+    assert (tmp_path / "results/alignment.csv").is_file()

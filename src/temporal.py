@@ -4,6 +4,7 @@ import json
 import statistics
 import sys
 from bisect import bisect_left, bisect_right
+from collections import namedtuple
 from fractions import Fraction
 from itertools import pairwise
 from pathlib import Path
@@ -11,12 +12,15 @@ from pathlib import Path
 from src import freeze
 from src.check import load_frames
 from src.evaluate import evaluate
+from src.freeze import finding, float_or_none
 from src.frames import COLUMNS as FRAME_COLUMNS
 from src.inventory import load_inventory
 
 COLUMNS = ["take_id", "reference_camera_id", "reference_frame_index"]
 COLUMNS += ["reference_timestamp_s", "camera_id", "frame_index", "timestamp_s"]
 COLUMNS += ["delta_s", "capture_delta_s", "status"]
+# Of one camera: first and last time, and the mean normal step
+Span = namedtuple("Span", "first last step")
 
 
 def load_times(path):
@@ -60,24 +64,9 @@ def match(reference, other, tolerance):
     return pairs
 
 
-def text(time):
-    return None if time is None else float(time)
-
-
 def frame_period(steps):
     positive = [step for step in steps if step > 0]
     return statistics.median(positive) if positive else Fraction()
-
-
-def finding(camera, kind, start, end, value=None):
-    return {
-        "camera_id": camera,
-        "type": kind,
-        "severity": "error",
-        "start_s": text(start),
-        "end_s": text(end),
-        "value": value,
-    }
 
 
 def scan_steps(camera, frames):
@@ -102,14 +91,13 @@ def scan_steps(camera, frames):
 
 
 def timing_findings(camera, span, base, tolerance):
-    """Compare one camera with the take, both as (first, last, mean normal step)."""
+    """Compare the span of one camera with that of the take."""
     first, last, step = span
-    base_first, base_last, base_step = base
-    late, late_end = first - base_first, last - base_last
-    if step and base_step:
-        ratio = step / base_step - 1
+    late, late_end = first - base.first, last - base.last
+    if step and base.step:
+        ratio = step / base.step - 1
         # The rhythm differs and the ends have moved apart, not only the step size
-        accumulated = ratio * (base_last - base_first)
+        accumulated = ratio * (base.last - base.first)
         if min(abs(accumulated), abs(late_end - late)) > tolerance:
             return [finding(camera, "drift", first, last, float(ratio * 10**6))]
     if min(abs(late), abs(late_end)) > tolerance and abs(late_end - late) <= tolerance:
@@ -117,12 +105,12 @@ def timing_findings(camera, span, base, tolerance):
         return [finding(camera, "offset", first, last, float((late + late_end) * 500))]
     findings = []
     if late > tolerance:
-        found = finding(camera, "missing_coverage", base_first, first)
+        found = finding(camera, "missing_coverage", base.first, first)
         findings.append(found | {"at": "start"})
     if late_end < -tolerance:
         # Like frame gaps, up to where the next frame would have been
-        period = base_step or 0
-        found = finding(camera, "missing_coverage", last + period, base_last + period)
+        period = base.step or 0
+        found = finding(camera, "missing_coverage", last + period, base.last + period)
         findings.append(found | {"at": "end"})
     return findings
 
@@ -146,7 +134,7 @@ def compare_timing(spans, tolerance):
         return [other | {"camera_id": None, "cameras": [a, b]} for other in found]
     if len(spans) < 2:
         return []
-    base = tuple(map(median_known, zip(*spans.values())))
+    base = Span(*map(median_known, zip(*spans.values())))
     return [
         found
         for camera, span in spans.items()
@@ -183,7 +171,7 @@ def load_timesync(take_id, uri):
         return []
 
 
-def number(row, column):
+def float_cell(row, column):
     try:
         return float(row[column])
     except (KeyError, TypeError, ValueError):
@@ -201,11 +189,13 @@ def add_capture_delta(rows, report, cameras, timesync):
         column = f"{camera}_global_time"
         if not timesync or column not in timesync[0]:
             limits[camera] = "no_timesync"
+        elif not frames:
+            continue  # Nothing to compare, so the timesync is not at fault
         elif len(timesync) != len(frames):
             limits[camera] = "row_count_mismatch"
         else:
             ticks[camera] = {
-                index: number(row, column)
+                index: float_cell(row, column)
                 for (index, _), row in zip(frames, timesync, strict=True)
             }
             if None in ticks[camera].values():
@@ -215,8 +205,8 @@ def add_capture_delta(rows, report, cameras, timesync):
     known = [
         (seconds, tick)
         for row in timesync
-        if (seconds := number(row, f"{reference}_time")) is not None
-        and (tick := number(row, f"{reference}_global_time")) is not None
+        if (seconds := float_cell(row, f"{reference}_time")) is not None
+        and (tick := float_cell(row, f"{reference}_global_time")) is not None
     ]
     seconds_per_tick = None
     if known and known[-1][1] != known[0][1]:
@@ -224,18 +214,19 @@ def add_capture_delta(rows, report, cameras, timesync):
     elif reference in ticks:
         limits[reference] = "missing_values"
 
-    at = COLUMNS.index("capture_delta_s")
     for row in rows:
-        start = ticks.get(reference, {}).get(row[2])
-        end = ticks.get(row[4], {}).get(row[5])
-        delta = None
+        start = ticks.get(reference, {}).get(row["reference_frame_index"])
+        end = ticks.get(row["camera_id"], {}).get(row["frame_index"])
         if None not in (start, end, seconds_per_tick):
-            delta = (end - start) * seconds_per_tick
-        row.insert(at, delta)
+            row["capture_delta_s"] = (end - start) * seconds_per_tick
 
     for summary in report["cameras"]:
         camera = summary["camera_id"]
-        deltas = [row[at] for row in rows if row[4] == camera and row[at] is not None]
+        deltas = [
+            row["capture_delta_s"]
+            for row in rows
+            if row["camera_id"] == camera and row["capture_delta_s"] is not None
+        ]
         summary["capture_delta_s"] = summarize(deltas)
         summary["capture_limit"] = limits.get(camera) or limits.get(reference)
 
@@ -258,21 +249,33 @@ def compare_take(take_id, cameras):
     pairs = {
         camera: match(reference_frames, cameras[camera], tolerance) for camera in others
     }
+
+    def alignment_row(camera, **cells):
+        # A column left out stays empty
+        row = dict.fromkeys(COLUMNS) | {"status": "unmatched"}
+        row |= {"take_id": take_id, "reference_camera_id": reference}
+        return row | {"camera_id": camera} | cells
+
     rows = []
     for i, (index, time) in enumerate(reference_frames):
         for camera in others:
-            row = [take_id, reference, index, text(time), camera]
+            cells = {
+                "reference_frame_index": index,
+                "reference_timestamp_s": float_or_none(time),
+            }
             if i in pairs[camera]:
                 other_index, other_time = cameras[camera][pairs[camera][i]]
-                row += [other_index, float(other_time), float(other_time - time)]
-                rows.append([*row, "matched"])
-            else:
-                rows.append([*row, None, None, None, "unmatched"])
+                cells |= {
+                    "frame_index": other_index,
+                    "timestamp_s": float(other_time),
+                    "delta_s": float(other_time - time),
+                    "status": "matched",
+                }
+            rows.append(alignment_row(camera, **cells))
     for camera in others:
         used = set(pairs[camera].values())
         rows += [
-            [take_id, reference, None, None, camera, index, text(time), None]
-            + ["unmatched"]
+            alignment_row(camera, frame_index=index, timestamp_s=float_or_none(time))
             for j, (index, time) in enumerate(cameras[camera])
             if j not in used
         ]
@@ -309,7 +312,7 @@ def compare_take(take_id, cameras):
         findings += found
         if times:
             step = statistics.mean(normal) if normal else None
-            spans[camera] = times[0], times[-1], step
+            spans[camera] = Span(times[0], times[-1], step)
 
     findings += compare_timing(spans, tolerance)
     report = {
@@ -353,7 +356,7 @@ def build(inventory, output_dir, config):
                 summary["decode_error"] = error
                 print(f"{take_id}/{camera}: decode_error: {error}")
             differences += [
-                [take_id, camera, index, text(time), difference]
+                [take_id, camera, index, float_or_none(time), difference]
                 for (index, time), difference in zip(frames, found)
             ]
             report["findings"] += freeze.freeze_findings(
@@ -365,7 +368,9 @@ def build(inventory, output_dir, config):
     diffs_path = output_dir / "frame_diffs.csv"
     try:
         with open(alignment, "w", encoding="utf-8", newline="") as file:
-            csv.writer(file, lineterminator="\n").writerows([COLUMNS, *rows])
+            writer = csv.DictWriter(file, COLUMNS, lineterminator="\n")
+            writer.writeheader()
+            writer.writerows(rows)
         with open(diffs_path, "w", encoding="utf-8", newline="") as file:
             writer = csv.writer(file, lineterminator="\n")
             writer.writerows([freeze.COLUMNS, *differences])
@@ -377,16 +382,17 @@ def build(inventory, output_dir, config):
         sys.exit(f"Cannot write {error.filename}: {error.strerror}")
 
     errors = 0
+    undecoded = any("decode_error" in c for r in reports for c in r["cameras"])
     for report in reports:
-        for finding in report["findings"]:
-            cameras = finding["camera_id"] or "+".join(finding["cameras"])
+        for found in report["findings"]:
+            cameras = found["camera_id"] or "+".join(found["cameras"])
             sample = f"{report['take_id']}/{cameras}"
-            print(f"{sample}: {finding['type']} ({finding['severity']})")
-            errors += finding["severity"] == "error"
+            print(f"{sample}: {found['type']} ({found['severity']})")
+            errors += found["severity"] == "error"
     print(f"{alignment}: {len(rows)} rows")
     print(f"{diffs_path}: {len(differences)} frames")
     print(f"{report_path}: {len(reports)} takes, {errors} errors")
-    if errors:
+    if errors or undecoded:
         sys.exit(1)
 
 

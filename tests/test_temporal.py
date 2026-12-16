@@ -569,3 +569,18 @@ def test_one_usable_camera_cannot_be_compared(tmp_path):
     [take] = read_report(tmp_path)["takes"]
     assert take["timing_limit"] == "fewer_than_two_cameras"
     assert take["findings"] == []
+
+
+def test_camera_without_frames_is_not_a_timesync_fault(tmp_path):
+    source = tmp_path / "source"
+    videos = take_videos(source, cam01=[], cam02=[])
+    write_inventory(tmp_path, **videos)
+    write_timesync(source, {"cam01": 0, "cam02": 0}, start=3, end=13)
+    videos["cam02"].unlink()
+    run_build(tmp_path)
+
+    result = run_temporal(tmp_path)
+
+    assert result.returncode == 1, result.stderr
+    [take] = read_report(tmp_path)["takes"]
+    assert [camera["capture_limit"] for camera in take["cameras"]] == [None, None]

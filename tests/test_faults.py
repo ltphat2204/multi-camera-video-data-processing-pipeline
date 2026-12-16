@@ -295,3 +295,31 @@ def test_writing_into_raw_data_is_refused(tmp_path, option, raw):
     assert_refused(tmp_path, result, "Refusing")
     assert not target.exists()
     assert digests(tmp_path / "source") == before
+
+
+def test_inventory_of_other_data_is_not_overwritten(tmp_path):
+    make_source(tmp_path)
+    inventory = tmp_path / "faults/inventory.csv"
+    inventory.parent.mkdir()
+    content = f"take_id,camera_id,uri,sha256\n{TAKES[0]},cam01,a.mp4,{'0' * 64}\n"
+    inventory.write_text(content, encoding="utf-8")
+
+    result = faults_build(tmp_path, write_config(tmp_path, [{"type": "clean"}]))
+
+    assert result.returncode == 1
+    [error] = result.stderr.splitlines()
+    assert "Refusing" in error and "inventory.csv" in error
+    assert inventory.read_text(encoding="utf-8") == content
+    assert list(inventory.parent.iterdir()) == [inventory]
+    assert not (tmp_path / "labels").exists()
+
+
+def test_earlier_fault_set_is_built_over(tmp_path):
+    make_source(tmp_path)
+    config = write_config(tmp_path, [{"type": "clean"}])
+    first = faults_build(tmp_path, config)
+    assert first.returncode == 0, first.stderr
+
+    result = faults_build(tmp_path, config)
+
+    assert result.returncode == 0, result.stderr
