@@ -11,8 +11,6 @@ Trong thư mục này, Git chỉ theo dõi file README. Video, metadata nguồn 
 - Chỉ được sao chép hoặc sửa dữ liệu trong phạm vi mục đích được cấp phép. Vi phạm làm giấy phép tự chấm dứt và phải xóa mọi bản dữ liệu.
 - Công bố dựa trên dataset phải trích dẫn: Ego-Exo4D: Understanding Skilled Human Activity from First- and Third-Person Perspectives. https://arxiv.org/abs/2311.18259
 
-Lab22 trả lời qua email (nhận ngày 2026-12-16) cho riêng repo này, và cho biết không cần xin phép từng trường đại học:
-
 | Việc | Được phép |
 |---|---|
 | Dùng tên "Ego-Exo4D" trong tài liệu để chỉ nguồn dữ liệu, kèm trích dẫn | Có |
@@ -62,6 +60,8 @@ Chạy từ gốc repo, sau khi [cài đặt](../README.md#cài-đặt).
    uv run python -m src.inventory check
    ```
 
+   Lệnh trả exit 1 nếu có mẫu lỗi hoặc take còn dưới hai camera hợp lệ. Xem [cấu trúc inventory và mã lỗi](../docs/technicals/inventory.md).
+
 5. Tải timesync để `temporal build` báo lệch [thời điểm ghi](../GLOSSARY.md). Bỏ qua bước này thì lệnh vẫn chạy, để trống `capture_delta_s`:
 
    ```
@@ -69,18 +69,6 @@ Chạy từ gốc repo, sau khi [cài đặt](../README.md#cài-đặt).
    ```
 
    Lần tải này kèm `post_surveys.csv` (khảo sát người tham gia); pipeline không đọc file đó. Số liệu timesync là dữ liệu nguồn: chỉ giữ trên máy, không đưa vào repo, issue hay PR.
-
-## Inventory và báo cáo
-
-`inventory.csv` có một dòng cho mỗi mẫu: `take_id`, `camera_id`, `uri` (tính từ gốc repo), `sha256`.
-
-Báo cáo ghi số mẫu hợp lệ, số mẫu lỗi và các take còn dưới hai camera hợp lệ. Lệnh trả exit code 1 nếu có mẫu lỗi hoặc take như vậy. Mỗi mẫu lỗi có một nguyên nhân:
-
-| `reason` | Ý nghĩa |
-|---|---|
-| `missing_file` | Không có file tại `uri` |
-| `checksum_mismatch` | SHA-256 khác inventory |
-| `unreadable` | FFprobe không đọc được hoặc PyAV không giải mã được frame đầu |
 
 ## Quy ước thư mục
 
