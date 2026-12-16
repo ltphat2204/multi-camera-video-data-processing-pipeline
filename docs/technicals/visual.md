@@ -66,4 +66,10 @@ Exit 1 khi có phát hiện mức `error` hoặc có mẫu không chấm đượ
 - Cách so với mức thường của từng ô giả định camera đứng yên.
 - Không phân biệt được ống kính bị che kín với mờ rất nặng. Frame cháy sáng mất texture cũng bị báo `blur`.
 
+## Contact sheet
+
+Mỗi take có phát hiện có một ảnh `outputs/visual_contact_sheets/<take>.jpg`, tách khỏi `outputs/contact_sheets/` của [`frames build`](frames.md). Mỗi phát hiện là một hàng gồm frame đầu, giữa và cuối trong khoảng; phát hiện chỉ có một hoặc hai frame thì lặp lại frame. Mỗi ô ghi camera, `type` và thời điểm trình chiếu (giây, làm tròn 3 chữ số). Các hàng theo thứ tự camera trong inventory. Take có trong inventory mà không còn phát hiện thì ảnh cũ của nó bị xóa.
+
+Contact sheet chứa hình ảnh từ dataset: chỉ giữ trên máy, không công khai, không commit, không đính kèm vào issue hay PR.
+
 Bảng điểm và báo cáo chứa số đo từ dataset: chỉ giữ trên máy. Xem [quyền sử dụng](../../data/README.md#nguồn-và-quyền-sử-dụng).

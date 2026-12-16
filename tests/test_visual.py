@@ -3,6 +3,7 @@ import json
 import subprocess
 import sys
 
+import cv2
 import pytest
 
 from test_frames import ROOT, make_video, run_build, write_inventory
@@ -297,6 +298,67 @@ def test_build_takes_no_label_path(tmp_path):
 
     assert result.returncode == 2
     assert "unrecognized arguments" in result.stderr
+
+
+def sheet_path(tmp_path):
+    return tmp_path / "results/visual_contact_sheets/take_a.jpg"
+
+
+def read_cells(tmp_path):
+    """Return the gray level of each thumbnail on the sheet, row by row."""
+    sheet = cv2.imread(str(sheet_path(tmp_path)), cv2.IMREAD_GRAYSCALE)
+    return [
+        # The 4:3 picture sits between two black bars of 40 pixels
+        float(sheet[top : top + 180, left + 40 : left + 280].mean())
+        for top in range(0, sheet.shape[0], 208)
+        for left in range(0, sheet.shape[1], 320)
+    ]
+
+
+def test_sheet_shows_first_middle_and_last_frame_of_each_finding(tmp_path):
+    video = make_painted_video(
+        tmp_path / "cam01.mp4",
+        ("0x0A0A0A", 3, 3),
+        ("0x1E1E1E", 4, 4),
+        ("0x141414", 5, 5),
+        ("0xE6E6E6", 12, 16),
+    )
+
+    result = build_visual(tmp_path, video)
+
+    assert result.returncode == 0, result.stderr
+    # One row of three cells per finding
+    cells = read_cells(tmp_path)
+    assert cells == pytest.approx([10, 30, 20, 230, 230, 230], abs=3)
+
+
+@pytest.mark.parametrize("last", [3, 4])
+def test_finding_of_one_or_two_frames_is_shown(tmp_path, last):
+    video = make_painted_video(tmp_path / "cam01.mp4", ("0x141414", 3, last))
+
+    build_visual(tmp_path, video)
+
+    # First, middle and last are the same frames repeated
+    assert read_cells(tmp_path) == pytest.approx([20, 20, 20], abs=3)
+
+
+def test_sheet_is_removed_when_findings_are_gone_and_m01_sheet_is_kept(tmp_path):
+    video = make_painted_video(tmp_path / "cam01.mp4", ("0x141414", 3, 5))
+    build_visual(tmp_path, video)
+    first_sheet = tmp_path / "results/contact_sheets/take_a_cam01.jpg"
+    original = first_sheet.read_bytes()
+    assert sheet_path(tmp_path).exists()
+
+    config = tmp_path / "config.yaml"
+    config.write_text(
+        "underexposed_threshold: 10\noverexposed_threshold: 200\nblur_threshold: 0.4\n",
+        encoding="utf-8",
+    )
+    result = run_visual(tmp_path, "--config", str(config))
+
+    assert result.returncode == 0, result.stderr
+    assert not sheet_path(tmp_path).exists()
+    assert first_sheet.read_bytes() == original
 
 
 def checker(cell=4, contrast=60, level=128):

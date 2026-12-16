@@ -90,7 +90,7 @@ uv run pytest
 
 - [Giải mã và Manifest frame](docs/technicals/frames.md): file kết quả, mã lỗi, contact sheet, benchmark.
 - [QA thời gian](docs/technicals/temporal.md): quy tắc ghép camera, loại phát hiện, timesync, đứng hình, giới hạn.
-- [QA hình ảnh](docs/technicals/visual.md): điểm từng frame, phát hiện phơi sáng và mờ, kết luận từng camera.
+- [QA hình ảnh](docs/technicals/visual.md): điểm từng frame, phát hiện phơi sáng và mờ, kết luận từng camera, contact sheet của phát hiện.
 - [Tập đối chứng và đánh giá](docs/technicals/evaluation.md): cách tạo lỗi, nhãn, quy trình chọn ngưỡng.
 - [Dữ liệu](data/README.md), [đặc tả](docs/spec.md), [thuật ngữ](GLOSSARY.md).
 
