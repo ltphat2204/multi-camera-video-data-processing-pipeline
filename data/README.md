@@ -6,10 +6,21 @@ Trong thư mục này, Git chỉ theo dõi file README. Video, metadata nguồn 
 
 - Nguồn: [Ego-Exo4D](https://docs.ego-exo4d-data.org/overview/), phiên bản v2, video gốc 3840×2160.
 - Phải ký thỏa thuận cấp phép trước khi tải; xem [hướng dẫn truy cập](https://docs.ego-exo4d-data.org/getting-started/). Mỗi người dùng phải tự xin quyền.
-- Thỏa thuận cấm cung cấp dữ liệu cho bên thứ ba, kể cả một phần. Không công bố video, metadata nguồn, inventory hay báo cáo kiểm tra.
-- Hình ảnh và video chỉ được xuất hiện trong công bố nghiên cứu, học thuật hoặc website của công bố đó. Không đưa frame, contact sheet hay video demo vào repo.
+- Thỏa thuận cấm cung cấp dữ liệu cho bên thứ ba, kể cả một phần. Không công bố video, metadata nguồn, checksum, inventory hay báo cáo kiểm tra.
+- Theo thỏa thuận, hình ảnh và video chỉ được xuất hiện trong công bố nghiên cứu, học thuật hoặc website của công bố đó. Riêng repo này được Lab22 cho phép thêm một số việc, nêu ở bảng dưới.
 - Chỉ được sao chép hoặc sửa dữ liệu trong phạm vi mục đích được cấp phép. Vi phạm làm giấy phép tự chấm dứt và phải xóa mọi bản dữ liệu.
 - Công bố dựa trên dataset phải trích dẫn: Ego-Exo4D: Understanding Skilled Human Activity from First- and Third-Person Perspectives. https://arxiv.org/abs/2311.18259
+
+Lab22 trả lời qua email (nhận ngày 2026-12-16) cho riêng repo này, và cho biết không cần xin phép từng trường đại học:
+
+| Việc | Được phép |
+|---|---|
+| Dùng tên "Ego-Exo4D" trong tài liệu để chỉ nguồn dữ liệu, kèm trích dẫn | Có |
+| Công khai tên take và camera đã chọn | Có |
+| Công khai SHA-256 của video | Không |
+| Tạo bản sao video có lỗi nhân tạo để thử nghiệm, chỉ giữ trên máy | Có |
+| Đưa vài frame tĩnh vào README hoặc demo | Có |
+| Phân phối video cho bên thứ ba hoặc lên Internet, kể cả bản đã chèn lỗi | Không |
 
 ## Tập con
 

@@ -78,7 +78,7 @@ Mẫu lỗi ở ba nguyên nhân đầu không được giải mã nên không c
 
 Mỗi mẫu đọc được ít nhất một frame có một contact sheet `outputs/contact_sheets/<take>_<camera>.jpg`: mỗi giây một frame theo thời điểm trình chiếu, tính từ frame đầu. Mỗi ô ghi `frame_index` và `timestamp_s` (làm tròn 3 chữ số) để tra về Manifest frame; frame thiếu PTS chỉ được lấy nếu là frame đầu, ghi "no PTS". Mẫu không còn đọc được frame nào thì ảnh cũ của nó bị xóa. Nếu hai mẫu có contact sheet trùng tên (không phân biệt hoa thường), lệnh dừng trước khi giải mã với exit 1.
 
-Contact sheet chứa hình ảnh từ dataset. Theo điều khoản Ego-Exo4D, chỉ giữ ảnh trên máy: không commit, không đính kèm vào issue hay PR.
+Contact sheet chứa hình ảnh từ dataset. Chỉ giữ contact sheet trên máy: không commit, không đính kèm vào issue hay PR. Lab22 chỉ cho phép đưa vài frame tĩnh vào README hoặc demo; xem [quyền sử dụng](data/README.md#nguồn-và-quyền-sử-dụng).
 
 Đối chiếu kết quả của `build` với FFprobe trước khi dùng:
 
