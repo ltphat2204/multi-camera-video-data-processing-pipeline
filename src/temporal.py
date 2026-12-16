@@ -14,7 +14,7 @@ from src.inventory import load_inventory
 
 COLUMNS = ["take_id", "reference_camera_id", "reference_frame_index"]
 COLUMNS += ["reference_timestamp_s", "camera_id", "frame_index", "timestamp_s"]
-COLUMNS += ["delta_s", "status"]
+COLUMNS += ["delta_s", "capture_delta_s", "status"]
 
 
 def load_times(path):
@@ -62,6 +62,92 @@ def text(time):
     return None if time is None else float(time)
 
 
+def summarize(deltas):
+    if not deltas:
+        return None
+    return {
+        "first": deltas[0],
+        "last": deltas[-1],
+        "median": statistics.median(deltas),
+        "max_abs": max(map(abs, deltas)),
+    }
+
+
+def load_timesync(take_id, uri):
+    """Return the timesync rows of the take, or [] when the source has none."""
+    parents = Path(uri).parents
+    source = next((p for p in parents if (p / "takes.json").is_file()), None)
+    if source is None:
+        return []
+    try:
+        takes = json.loads((source / "takes.json").read_bytes())
+        take = next(take for take in takes if take["take_name"] == take_id)
+        path = source / take["capture"]["root_dir"] / "timesync.csv"
+        with open(path, encoding="utf-8", newline="") as file:
+            rows = list(csv.DictReader(file))
+        # Data rows counted from 0, end excluded: no +1 as in the source docs
+        return rows[take["timesync_start_idx"] : take["timesync_end_idx"]]
+    except (OSError, ValueError, KeyError, TypeError, StopIteration, csv.Error):
+        return []
+
+
+def number(row, column):
+    try:
+        return float(row[column])
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def add_capture_delta(rows, report, cameras, timesync):
+    """Add capture_delta_s to the alignment rows and camera summaries of one take.
+
+    Only reported: never used to match or to flag.
+    """
+    reference = report["reference_camera_id"]
+    ticks, limits = {}, {}
+    for camera, frames in cameras.items():
+        column = f"{camera}_global_time"
+        if not timesync or column not in timesync[0]:
+            limits[camera] = "no_timesync"
+        elif len(timesync) != len(frames):
+            limits[camera] = "row_count_mismatch"
+        else:
+            ticks[camera] = {
+                index: number(row, column)
+                for (index, _), row in zip(frames, timesync, strict=True)
+            }
+            if None in ticks[camera].values():
+                limits[camera] = "missing_values"
+
+    # global_time counts ticks: their length comes from the seconds in `<camera>_time`
+    known = [
+        (seconds, tick)
+        for row in timesync
+        if (seconds := number(row, f"{reference}_time")) is not None
+        and (tick := number(row, f"{reference}_global_time")) is not None
+    ]
+    seconds_per_tick = None
+    if known and known[-1][1] != known[0][1]:
+        seconds_per_tick = (known[-1][0] - known[0][0]) / (known[-1][1] - known[0][1])
+    elif reference in ticks:
+        limits[reference] = "missing_values"
+
+    at = COLUMNS.index("capture_delta_s")
+    for row in rows:
+        start = ticks.get(reference, {}).get(row[2])
+        end = ticks.get(row[4], {}).get(row[5])
+        delta = None
+        if None not in (start, end, seconds_per_tick):
+            delta = (end - start) * seconds_per_tick
+        row.insert(at, delta)
+
+    for summary in report["cameras"]:
+        camera = summary["camera_id"]
+        deltas = [row[at] for row in rows if row[4] == camera and row[at] is not None]
+        summary["capture_delta_s"] = summarize(deltas)
+        summary["capture_limit"] = limits.get(camera) or limits.get(reference)
+
+
 def compare_take(take_id, cameras):
     """Return the alignment rows and the report of one take.
 
@@ -101,7 +187,7 @@ def compare_take(take_id, cameras):
 
     summaries, findings = [], []
     for camera, frames in cameras.items():
-        deltas, delta_s = [], None
+        deltas = []
         if camera == reference:
             # A reference frame counts when any other camera has its counterpart
             matched = len(set().union(*pairs.values()))
@@ -111,13 +197,6 @@ def compare_take(take_id, cameras):
                 float(frames[j][1] - reference_frames[i][1])
                 for i, j in sorted(pairs[camera].items())
             ]
-        if deltas:
-            delta_s = {
-                "first": deltas[0],
-                "last": deltas[-1],
-                "median": statistics.median(deltas),
-                "max_abs": max(map(abs, deltas)),
-            }
         times = timed[camera]
         summaries.append(
             {
@@ -128,7 +207,7 @@ def compare_take(take_id, cameras):
                 "coverage": {"start_s": float(times[0]), "end_s": float(times[-1])}
                 if times
                 else None,
-                "delta_s": delta_s,
+                "delta_s": summarize(deltas),
             }
         )
         if not times:
@@ -154,15 +233,18 @@ def compare_take(take_id, cameras):
 
 
 def build(inventory, output_dir):
-    takes = {}
+    takes, uris = {}, {}
     for row in load_inventory(inventory):
+        uris.setdefault(row["take_id"], row["uri"])
         takes.setdefault(row["take_id"], []).append(row["camera_id"])
     samples = load_times(output_dir / "frames.csv")
 
     rows, reports = [], []
     for take_id, cameras in takes.items():
-        take_rows, report = compare_take(
-            take_id, {camera: samples.get((take_id, camera), []) for camera in cameras}
+        frames = {camera: samples.get((take_id, camera), []) for camera in cameras}
+        take_rows, report = compare_take(take_id, frames)
+        add_capture_delta(
+            take_rows, report, frames, load_timesync(take_id, uris[take_id])
         )
         rows += take_rows
         reports.append(report)

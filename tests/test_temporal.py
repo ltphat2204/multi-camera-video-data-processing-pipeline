@@ -9,7 +9,7 @@ from test_frames import ROOT, make_video, run_build, write_inventory
 COLUMNS = [
     "take_id", "reference_camera_id", "reference_frame_index",
     "reference_timestamp_s", "camera_id", "frame_index", "timestamp_s",
-    "delta_s", "status",
+    "delta_s", "capture_delta_s", "status",
 ]  # fmt: skip
 
 
@@ -34,6 +34,9 @@ def read_report(tmp_path):
     return json.loads((tmp_path / "results/temporal_report.json").read_bytes())
 
 
+TIMESYNC = ["time", "global_time"]
+
+
 def test_clean_cameras_are_matched_frame_by_frame(tmp_path):
     video = make_video(tmp_path / "video.mp4")
     write_inventory(tmp_path, cam02=video, cam01=video, cam03=video)
@@ -46,7 +49,7 @@ def test_clean_cameras_are_matched_frame_by_frame(tmp_path):
     assert list(rows[0]) == COLUMNS
     # The reference is the first camera of the inventory, not of the alphabet
     assert [list(row.values()) for row in rows[:2]] == [
-        ["take_a", "cam02", "0", "0.0", camera, "0", "0.0", "0.0", "matched"]
+        ["take_a", "cam02", "0", "0.0", camera, "0", "0.0", "0.0", "", "matched"]
         for camera in ("cam01", "cam03")
     ]
     assert [
@@ -73,6 +76,8 @@ def test_clean_cameras_are_matched_frame_by_frame(tmp_path):
                 "delta_s": None
                 if camera == "cam02"
                 else {"first": 0.0, "last": 0.0, "median": 0.0, "max_abs": 0.0},
+                "capture_delta_s": None,
+                "capture_limit": "no_timesync",
             }
             for camera in ("cam02", "cam01", "cam03")
         ],
@@ -117,6 +122,8 @@ def test_missing_first_camera_is_reported_and_every_take_is_processed(tmp_path):
         "matched_ratio": 0.0,
         "coverage": None,
         "delta_s": None,
+        "capture_delta_s": None,
+        "capture_limit": "no_timesync",
     }
     assert first["findings"] == [
         {
@@ -217,12 +224,12 @@ def test_frames_without_pts_are_listed_but_not_matched(tmp_path):
         if row["status"] == "unmatched"
     ]
     assert alone == [
-        ["2", "", "cam02", "", "", ""],
-        ["2", "", "cam03", "", "", ""],
-        ["5", "0.5", "cam02", "", "", ""],
-        ["", "", "cam02", "2", "0.2", ""],
-        ["", "", "cam02", "5", "", ""],
-        ["", "", "cam03", "2", "0.2", ""],
+        ["2", "", "cam02", "", "", "", ""],
+        ["2", "", "cam03", "", "", "", ""],
+        ["5", "0.5", "cam02", "", "", "", ""],
+        ["", "", "cam02", "2", "0.2", "", ""],
+        ["", "", "cam02", "5", "", "", ""],
+        ["", "", "cam03", "2", "0.2", "", ""],
     ]
     [take] = read_report(tmp_path)["takes"]
     assert [
@@ -275,3 +282,87 @@ def test_missing_or_malformed_frame_manifest_stops_the_build(tmp_path, content):
     [error] = result.stderr.splitlines()
     assert "frames.csv" in error
     assert not (tmp_path / "results/temporal_report.json").exists()
+
+
+def write_timesync(source, cameras, start, end, blank=()):
+    """Write the timesync of take_a: 20 global_time ticks per second.
+
+    cameras maps each camera to the extra ticks per row by which its capture is late.
+    blank lists (camera, data row) cells to leave empty.
+    """
+    take = {"take_name": "take_a", "capture": {"root_dir": "captures/cap"}}
+    take |= {"timesync_start_idx": start, "timesync_end_idx": end}
+    (source / "takes.json").write_text(json.dumps([take]), encoding="utf-8")
+    lines = [[f"{camera}_{name}" for camera in cameras for name in TIMESYNC]]
+    for row in range(end + 2):
+        cells = []
+        for camera, late in cameras.items():
+            ticks = "" if (camera, row) in blank else 1000 + (2 + late) * row
+            cells += [row / 10, ticks]
+        lines.append(cells)
+    path = source / "captures/cap/timesync.csv"
+    path.parent.mkdir(parents=True)
+    with path.open("w", encoding="utf-8", newline="") as file:
+        csv.writer(file).writerows(lines)
+
+
+def take_videos(source, **options):
+    folder = source / "takes/take_a"
+    folder.mkdir(parents=True)
+    return {
+        camera: make_video(folder / f"{camera}.mp4", *extra)
+        for camera, extra in options.items()
+    }
+
+
+def test_capture_delta_comes_from_the_timesync_rows_of_the_take(tmp_path):
+    source = tmp_path / "source"
+    write_inventory(tmp_path, **take_videos(source, cam01=[], cam02=[]))
+    write_timesync(source, {"cam01": 0, "cam02": 0.1}, start=3, end=13)
+    run_build(tmp_path)
+
+    result = run_temporal(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    rows = read_alignment(tmp_path)
+    # Frame i is data row 3 + i, where cam02 is 0.1 * (3 + i) ticks late
+    assert [float(row["capture_delta_s"]) for row in rows] == pytest.approx(
+        [0.005 * (3 + i) for i in range(10)]
+    )
+    assert {row["delta_s"] for row in rows} == {"0.0"}
+    [take] = read_report(tmp_path)["takes"]
+    reference, other = take["cameras"]
+    assert (reference["capture_delta_s"], reference["capture_limit"]) == (None, None)
+    assert other["capture_delta_s"] == pytest.approx(
+        {"first": 0.015, "last": 0.06, "median": 0.0375, "max_abs": 0.06}
+    )
+    assert other["capture_limit"] is None
+
+
+def test_capture_delta_is_blank_when_the_timesync_cannot_be_used(tmp_path):
+    source = tmp_path / "source"
+    short = ["-frames:v", "9"]
+    videos = take_videos(source, cam01=[], cam02=short, cam03=[], cam04=[])
+    write_inventory(tmp_path, **videos)
+    # cam04 has no columns; cam03 has one empty cell in the take, at frame 4
+    cameras = {"cam01": 0, "cam02": 0, "cam03": 0}
+    write_timesync(source, cameras, start=3, end=13, blank={("cam03", 7)})
+    run_build(tmp_path)
+
+    result = run_temporal(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    rows = read_alignment(tmp_path)
+    filled = {
+        camera: [
+            row["reference_frame_index"]
+            for row in rows
+            if row["camera_id"] == camera and row["capture_delta_s"]
+        ]
+        for camera in ("cam02", "cam03", "cam04")
+    }
+    assert filled == {"cam02": [], "cam03": list("012356789"), "cam04": []}
+    [take] = read_report(tmp_path)["takes"]
+    assert [camera["capture_limit"] for camera in take["cameras"]] == [
+        None, "row_count_mismatch", "missing_values", "no_timesync"
+    ]  # fmt: skip
