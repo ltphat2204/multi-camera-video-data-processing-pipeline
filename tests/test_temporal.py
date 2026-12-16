@@ -275,3 +275,78 @@ def test_missing_or_malformed_frame_manifest_stops_the_build(tmp_path, content):
     [error] = result.stderr.splitlines()
     assert "frames.csv" in error
     assert not (tmp_path / "results/temporal_report.json").exists()
+
+
+def test_frame_gaps_are_attributed_to_the_camera_that_lost_them(tmp_path):
+    def drop(name, frames):
+        select = f"select='not(between(n,{frames}))'"
+        return make_video(tmp_path / name, "-vf", select, "-fps_mode", "passthrough")
+
+    write_inventory(
+        tmp_path,
+        cam01=drop("cam01.mp4", "5,7"),  # the reference
+        cam02=drop("cam02.mp4", "4,4"),
+        cam03=make_video(tmp_path / "cam03.mp4"),
+    )
+    run_build(tmp_path)
+
+    result = run_temporal(tmp_path)
+
+    assert result.returncode == 1, result.stderr
+    assert "take_a/cam02: frame_gap (error)" in result.stdout
+    [take] = read_report(tmp_path)["takes"]
+    assert take["findings"] == [
+        {
+            "camera_id": camera,
+            "type": "frame_gap",
+            "severity": "error",
+            "start_s": start,
+            "end_s": end,
+            "value": lost,
+        }
+        for camera, start, end, lost in (("cam01", 0.5, 0.8, 3), ("cam02", 0.4, 0.5, 1))
+    ]
+
+
+def test_rounded_pts_are_not_frame_gaps(tmp_path):
+    # 30 fps in a 1/1000 time base gives steps of both 33 and 34 ms
+    video = make_video(tmp_path / "video.mp4", "-vf", "fps=30")
+    write_inventory(tmp_path, cam01=video, cam02=video)
+    run_build(tmp_path)
+
+    result = run_temporal(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    [take] = read_report(tmp_path)["takes"]
+    assert take["findings"] == []
+
+
+def test_duplicate_pts_is_reported_and_the_take_is_still_matched(tmp_path):
+    video = make_video(tmp_path / "video.mp4")
+    write_inventory(tmp_path, cam01=video, cam02=video)
+    run_build(tmp_path)
+
+    def repeat(lines):
+        for index, line in enumerate(lines):
+            cells = line.split(",")
+            if (cells[1], cells[4]) == ("cam02", "4"):
+                cells[5], cells[7] = "300", "0.3"  # those of frame 3
+                lines[index] = ",".join(cells)
+        return lines
+
+    edit_lines(tmp_path / "results/frames.csv", repeat)
+
+    result = run_temporal(tmp_path)
+
+    assert result.returncode == 1, result.stderr
+    assert "take_a/cam02: duplicate_pts (error)" in result.stdout
+    [take] = read_report(tmp_path)["takes"]
+    # The repeated time leaves no frame at 0.4, so the step after it is a gap
+    assert [
+        (f["camera_id"], f["type"], f["start_s"], f["end_s"], f["value"])
+        for f in take["findings"]
+    ] == [
+        ("cam02", "duplicate_pts", 0.3, 0.3, None),
+        ("cam02", "frame_gap", 0.4, 0.5, 1),
+    ]
+    assert len(read_alignment(tmp_path)) == 11

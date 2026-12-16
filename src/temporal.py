@@ -62,6 +62,43 @@ def text(time):
     return None if time is None else float(time)
 
 
+def frame_period(steps):
+    positive = [step for step in steps if step > 0]
+    return statistics.median(positive) if positive else Fraction()
+
+
+def finding(camera, kind, start, end, value=None):
+    return {
+        "camera_id": camera,
+        "type": kind,
+        "severity": "error",
+        "start_s": text(start),
+        "end_s": text(end),
+        "value": value,
+    }
+
+
+def scan_steps(camera, frames):
+    """Return the step findings of one camera and its normal steps, gaps excluded."""
+    timed = sorted((time, index) for index, time in frames if time is not None)
+    period = frame_period([b - a for (a, _), (b, _) in pairwise(timed)])
+    findings, normal = [], []
+    for (time, index), (later, next_index) in pairwise(timed):
+        step = later - time
+        # Frames without PTS in between are not lost
+        between = max(next_index - index, 1)
+        lost = round(step / period) - between if period else 0
+        if not step:
+            findings.append(finding(camera, "duplicate_pts", time, later))
+        elif lost > 0:
+            # From the first lost frame to the next surviving one, end excluded
+            start = time + period * between
+            findings.append(finding(camera, "frame_gap", start, later, lost))
+        elif between == 1:
+            normal.append(step)
+    return findings, normal
+
+
 def compare_take(take_id, cameras):
     """Return the alignment rows and the report of one take.
 
@@ -74,7 +111,7 @@ def compare_take(take_id, cameras):
     reference = next((camera for camera in cameras if timed[camera]), None)
     reference_frames = cameras.get(reference, [])
     steps = [later - time for time, later in pairwise(timed.get(reference, []))]
-    tolerance = statistics.median(steps) / 2 if steps else Fraction()
+    tolerance = frame_period(steps) / 2
 
     others = [camera for camera in cameras if camera != reference]
     pairs = {
@@ -132,17 +169,9 @@ def compare_take(take_id, cameras):
             }
         )
         if not times:
-            span = timed.get(reference)
-            findings.append(
-                {
-                    "camera_id": camera,
-                    "type": "missing_camera",
-                    "severity": "error",
-                    "start_s": float(span[0]) if span else None,
-                    "end_s": float(span[-1]) if span else None,
-                    "value": None,
-                }
-            )
+            span = timed.get(reference) or [None]
+            findings.append(finding(camera, "missing_camera", span[0], span[-1]))
+        findings += scan_steps(camera, frames)[0]
     report = {
         "take_id": take_id,
         "reference_camera_id": reference,
