@@ -40,7 +40,7 @@ Kết quả ghi vào `data/visual_faults/` và `data/fault_labels/visual/` (khó
 | --- | --- | --- |
 | `blur` | `gauss1`, `gauss2`, `gauss4` | Gauss với σ tính bằng pixel |
 | `blur` | `motion21` | Nhòe ngang, trung bình 21 pixel |
-| `underexposed` | `-2`, `-3` | Nhân giá trị đã mã hóa gamma với 2^EV (không đổi sang ánh sáng tuyến tính) |
+| `underexposed` | `-2`, `-3` | Nhân giá trị đã mã hóa gamma (độ chói tính từ mức đen, màu tính từ mức xám) với 2^(EV/2.2), vì EV tính trên ánh sáng tuyến tính |
 | `overexposed` | `2`, `3` | Như trên; phần vượt mức trắng bị cắt |
 | `occlusion` | `25`, `50` | Vật tối từ cạnh trái, che `level`% bề rộng; viền mềm rộng 5% bề rộng |
 | `clean` | trống | Chỉ mã hóa lại; khoảng trống |

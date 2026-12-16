@@ -418,11 +418,11 @@ def test_visual_faults_change_only_the_labelled_interval(visual):
             if kind == "clean" or i not in FAULTY:
                 assert change < 3, (label, i)
                 continue
-            if kind == "underexposed":
-                limit = {"-2": 0.35, "-3": 0.2}[level]
-                assert image.mean() < limit * source.mean(), (label, i)
-            elif kind == "overexposed":
-                assert image.mean() > 1.3 * source.mean(), (label, i)
+            if kind in ("underexposed", "overexposed"):
+                # EV counts linear light, and the decoded values are gamma encoded
+                expected = np.clip(source * 2.0 ** (int(level) / 2.2), 0, 255)
+                off = np.abs(image.astype(float) - expected).mean()
+                assert off < 4, (label, i, off)
             elif kind == "occlusion":
                 width = image.shape[1]
                 edge = width * int(level) // 100

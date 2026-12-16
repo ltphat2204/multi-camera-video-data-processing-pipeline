@@ -145,9 +145,10 @@ def visual_filter(case, first, last):
             for plane, value in (("lum", 32), ("cb", 128), ("cr", 128))
         )
         return f"geq={planes}:{enable}"
-    # A gain of 2^EV on the encoded values: luma above black, chroma around grey
+    # EV counts linear light, so on the gamma-encoded values the gain is 2^(EV/2.2)
+    gain = 2.0 ** (level / 2.2)
     planes = ":".join(
-        f"{plane}='clip((val-{zero})*{2.0**level}+{zero},minval,maxval)'"
+        f"{plane}='clip((val-{zero})*{gain}+{zero},minval,maxval)'"
         for plane, zero in (("y", "minval"), ("u", 128), ("v", 128))
     )
     return f"lutyuv={planes}:{enable}"
