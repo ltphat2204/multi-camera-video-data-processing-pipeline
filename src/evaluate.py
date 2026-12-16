@@ -341,11 +341,12 @@ def score_qr(qr, findings):
     return with_f1(hits, false_alarms, len(qr) - hits)
 
 
-def evaluate_visual(output_dir, labels_dir, source_output_dir):
+def evaluate_visual(output_dir, labels_dir, source_output_dir, suggest):
     """Compare the visual reports of the cases and of the source videos with labels."""
     labels_path = labels_dir / "labels.csv"
     qr_path = labels_dir / "qr_labels.csv"
     report_path = output_dir / "visual_report.json"
+    scores_path = output_dir / "visual_scores.csv"
     source_path = source_output_dir / "visual_report.json"
     labels = read_csv(labels_path, LABEL_COLUMNS, parse_visual_label)
     qr = read_csv(qr_path, QR_COLUMNS, parse_qr_label)
@@ -366,13 +367,16 @@ def evaluate_visual(output_dir, labels_dir, source_output_dir):
                 f"which {qr_path} lists"
             )
     rerun = "frames build and visual build"
-    refuse_stale([labels_path, output_dir / "frames.csv", report_path], rerun)
+    chain = [labels_path, output_dir / "frames.csv", scores_path, report_path]
+    refuse_stale(chain, rerun)
     # The QR labels are made by watching the videos, so they may be newer than a report
     refuse_stale([source_output_dir / "frames.csv", source_path], rerun)
 
     splits, levels = score_visual(labels, findings, qr)
     decode_errors += source_errors
+    proposals = suggest(scores_path, labels, qr)
     result = {
+        "thresholds": proposals,
         "splits": splits,
         "levels": levels,
         "qr": score_qr(qr, source),
@@ -386,4 +390,15 @@ def evaluate_visual(output_dir, labels_dir, source_output_dir):
 
     for sample in decode_errors:
         print(f"{sample}: decode_error: evaluated on what could be decoded")
+    for name, proposal in proposals.items():
+        if proposal:
+            # Fixed point: YAML would read an exponent such as 4e-05 as text
+            print(f"suggested {name}: {proposal['value']:.6f}")
+        elif name == "occlusion_threshold" and not all(
+            proposals[other] for other in ("blur_threshold", "overexposed_threshold")
+        ):
+            why = "needs blur_threshold and overexposed_threshold"
+            print(f"suggested {name}: none, {why}")
+        else:
+            print(f"suggested {name}: none, no labelled fault can be detected")
     print(f"{path}: {len(labels)} cases, {len(qr)} QR segments")

@@ -43,7 +43,7 @@ Chỉ giá trị 16×9 của mỗi frame được giữ trong bộ nhớ.
 
 Ống kính bị che kín được báo `blur`, kèm `underexposed` nếu ảnh tối; không có loại riêng.
 
-Các trường hợp khác là mức `suspicion`. Các ngưỡng hiện tại là giá trị tạm, chưa được chọn trên tập đối chứng.
+Các trường hợp khác là mức `suspicion`. Các ngưỡng hiện tại là giá trị tạm, chưa được chọn trên tập đối chứng; cách chọn ở [hướng dẫn đánh giá](evaluation.md#đánh-giá-qa-hình-ảnh).
 
 - Khoảng là nửa mở `[start_s, end_s)` theo thời điểm trình chiếu: từ frame đầu bị gắn cờ đến frame không bị gắn cờ kế tiếp; frame cuối video kéo dài bằng bước liền trước. Frame thiếu PTS bị bỏ qua.
 - Hai đoạn cùng loại cách nhau dưới 0,2 giây được nối, sau đó đoạn ngắn hơn 0,1 giây bị bỏ, kể cả đoạn đen hoàn toàn.
