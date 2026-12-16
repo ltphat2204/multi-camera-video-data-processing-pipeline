@@ -3,6 +3,8 @@ import math
 import cv2
 import numpy as np
 
+from src.decoder import timestamp_s
+
 # Pixels; every thumbnail is scaled to fit this box, whatever the video's shape
 WIDTH, HEIGHT, LABEL_HEIGHT = 320, 180, 28
 
@@ -25,8 +27,8 @@ class ContactSheet:
             self.start_pts = frame.pts
         elapsed = (frame.pts - self.start_pts) * frame.time_base
         if elapsed >= self.next_second:
-            timestamp_s = float(frame.pts * frame.time_base)
-            self.cells.append(draw_cell(frame, f"frame {index}  {timestamp_s:.3f} s"))
+            label = f"frame {index}  {timestamp_s(frame):.3f} s"
+            self.cells.append(draw_cell(frame, label))
             self.next_second = math.floor(elapsed) + 1
 
     def encode(self):

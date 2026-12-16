@@ -10,7 +10,7 @@ from src.smoke import require_tools
 
 
 def load_frames(path, columns):
-    """Read the manifest rows of each sample, in file order."""
+    """Read the frame manifest rows of each sample, in file order."""
     samples = {}
     try:
         with open(path, encoding="utf-8", newline="") as file:
@@ -77,7 +77,7 @@ def find_problems(uri, frames, stream):
                 yield f"{key} is {stream[key]!r} in streams.json, {right!r} in FFprobe"
 
     if len(frames) != len(pts):
-        yield f"{len(frames)} frames in the manifest, {len(pts)} in FFprobe"
+        yield f"{len(frames)} frames in the frame manifest, {len(pts)} in FFprobe"
         return
     if None in pts:
         yield f"{pts.count(None)} frames without PTS, but not in the report"
@@ -127,7 +127,7 @@ def check(inventory, output_dir, columns):
         elif sample in errors:  # FFprobe may read past the damage, so do not compare
             problems = []
         elif sample not in frames:
-            problems = ["in neither the manifest nor the report"]
+            problems = ["in neither the frame manifest nor the report"]
         else:
             problems = find_problems(uris[sample], frames[sample], streams.get(sample))
         problems = list(problems)

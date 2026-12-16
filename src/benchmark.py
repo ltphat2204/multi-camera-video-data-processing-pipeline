@@ -10,7 +10,7 @@ import av
 import cv2
 import psutil
 
-from src.decoder import decode_frames
+from src.decoder import decode_frames, timestamp_s
 from src.inventory import find_error, load_inventory
 from src.smoke import require_tools
 
@@ -22,7 +22,7 @@ def read_pyav(video, threaded):
     for frame in decode_frames(video, threaded):
         # The conversion has its own threads: 0 picks their number automatically
         frame.to_ndarray(format="bgr24", threads=0 if threaded else 1)
-        yield None if frame.pts is None else float(frame.pts * frame.time_base)
+        yield timestamp_s(frame)
 
 
 def read_opencv(video):

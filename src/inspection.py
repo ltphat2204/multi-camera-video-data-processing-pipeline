@@ -3,14 +3,16 @@ from src.smoke import probe_video
 ENTRIES = (
     "stream=index,codec_name,profile,pix_fmt,width,height,avg_frame_rate,"
     "r_frame_rate,time_base,start_pts,duration,nb_frames,has_b_frames"
-    ":format=format_name"
+    ":format=format_name,duration"
 )
 
 
 def inspect_video(video):
     """Describe the first video stream; None marks what the container does not declare."""
     stream, container = probe_video(video, ENTRIES)
-    duration, frames = stream.get("duration"), stream.get("nb_frames")
+    # Some containers, such as Matroska, declare a duration only for the whole file
+    duration = stream.get("duration", container.get("duration"))
+    frames = stream.get("nb_frames")
     return {
         "stream_id": stream["index"],
         "container": container["format_name"],

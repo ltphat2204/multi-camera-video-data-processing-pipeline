@@ -117,6 +117,18 @@ def test_stream_metadata_describes_the_decoded_stream(tmp_path):
     }
 
 
+def test_duration_falls_back_to_the_container(tmp_path):
+    # Matroska declares a duration for the file, not for each stream
+    write_inventory(tmp_path, cam01=make_video(tmp_path / "cam01.mkv"))
+
+    result = run_build(tmp_path)
+
+    assert result.returncode == 0, result.stderr
+    [stream] = json.loads((tmp_path / "results/streams.json").read_bytes())
+    assert stream["duration_s"] == 1.0
+    assert run_check(tmp_path) == (0, [])
+
+
 def timestamps(tmp_path):
     return [float(row["timestamp_s"]) for row in read_frames(tmp_path)]
 
@@ -215,7 +227,7 @@ def test_bad_sample_is_reported_and_the_build_goes_on(
     assert result.stderr == ""
     report = json.loads((tmp_path / "results/frames_report.json").read_bytes())
     [error] = report.pop("errors")
-    assert report == {"valid": 1, "invalid": 1}
+    assert report == {"passed": 1, "failed": 1}
     assert list(error) == ["take_id", "camera_id", "reason", "detail", "decoded_frames"]
     assert (error["take_id"], error["camera_id"]) == ("take_a", "bad")
     assert error["reason"] in reasons
@@ -238,6 +250,33 @@ def test_bad_sample_is_reported_and_the_build_goes_on(
     assert sorted(path.name for path in sheets.iterdir()) == names
     for name in names:
         assert (sheets / name).read_bytes().startswith(b"\xff\xd8")
+
+
+def test_corrupt_frame_is_reported_though_every_frame_is_decoded(tmp_path):
+    video = make_video(tmp_path / "bad.mp4", *LONG)
+    command = ["ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "json"]
+    command += ["-show_entries", "packet=pts,pos,size", str(video)]
+    packets = json.loads(subprocess.check_output(command))["packets"]
+    [packet] = [packet for packet in packets if packet["pts"] == 2000]  # frame 20
+    middle = int(packet["pos"]) + int(packet["size"]) // 2
+    data = bytearray(video.read_bytes())
+    data[middle : middle + 20] = b"\xff" * 20
+    video.write_bytes(data)
+    write_inventory(tmp_path, bad=video)
+
+    result = run_build(tmp_path)
+
+    # As many frames as declared, all with their PTS: only the damage is left to report
+    [stream] = json.loads((tmp_path / "results/streams.json").read_bytes())
+    assert stream["declared_frames"] == 60
+    pts = [row["pts"] for row in read_frames(tmp_path)]
+    assert pts == [str(index * 100) for index in range(60)]
+    assert result.returncode == 1
+    report = json.loads((tmp_path / "results/frames_report.json").read_bytes())
+    [error] = report["errors"]
+    assert (error["reason"], error["decoded_frames"]) == ("decode_error", 60)
+    assert "1 of 60 frames" in error["detail"]
+    assert "first is frame 20" in error["detail"]
 
 
 def test_frames_without_pts_have_empty_times(tmp_path):
@@ -311,7 +350,7 @@ def test_good_samples_give_an_empty_report(tmp_path):
 
     assert result.returncode == 0, result.stderr
     report = json.loads((tmp_path / "results/frames_report.json").read_bytes())
-    assert report == {"valid": 1, "invalid": 0, "errors": []}
+    assert report == {"passed": 1, "failed": 0, "errors": []}
 
 
 def test_malformed_inventory_stops_the_build(tmp_path):
@@ -322,6 +361,24 @@ def test_malformed_inventory_stops_the_build(tmp_path):
     assert result.returncode == 1
     [error] = result.stderr.splitlines()
     assert "columns" in error
+
+
+def test_samples_sharing_a_contact_sheet_name_stop_the_build(tmp_path):
+    video = make_video(tmp_path / "video.mp4")
+    sha256 = hashlib.sha256(video.read_bytes()).hexdigest()
+    lines = ["take_id,camera_id,uri,sha256"]
+    # Windows file names ignore case
+    for sample in ("a_b,c", "other,c", "A,b_c"):
+        lines.append(f"{sample},{video.as_posix()},{sha256}")
+    (tmp_path / "inventory.csv").write_text("\n".join(lines) + "\n")
+
+    result = run_build(tmp_path)
+
+    assert result.returncode == 1
+    [error] = result.stderr.splitlines()
+    assert "a_b/c" in error and "A/b_c" in error
+    assert "video.mp4" not in result.stdout  # nothing was decoded
+    assert list((tmp_path / "results").iterdir()) == []
 
 
 def test_missing_tools_stop_the_build(tmp_path):
@@ -481,7 +538,7 @@ def test_check_finds_an_unreported_bad_sample(tmp_path, make_samples, expected):
     make_samples(tmp_path)
     run_build(tmp_path)
     report = tmp_path / "results/frames_report.json"
-    report.write_text('{"valid": 1, "invalid": 0, "errors": []}')
+    report.write_text('{"passed": 1, "failed": 0, "errors": []}')
 
     code, [problem] = run_check(tmp_path)
 

@@ -63,20 +63,20 @@ uv run python -m src.frames build
 
 Dùng `--inventory` để chọn inventory khác và `--output-dir` để chọn thư mục ghi kết quả. `timestamp_s` là thời điểm trình chiếu, không phải thời điểm ghi của camera.
 
-Gặp mẫu lỗi, lệnh giữ các frame đã đọc, xử lý tiếp các mẫu còn lại, ghi đủ kết quả rồi trả exit 1. Báo cáo gồm số mẫu đạt (`valid`), số mẫu lỗi (`invalid`) và danh sách `errors`; mỗi mẫu lỗi có `reason`, `detail` và số frame đã đọc (`decoded_frames`). `reason` là nguyên nhân đầu tiên theo thứ tự:
+Gặp mẫu lỗi, lệnh giữ các frame đã đọc, xử lý tiếp các mẫu còn lại, ghi đủ kết quả rồi trả exit 1. Báo cáo gồm số mẫu đạt (`passed`), số mẫu lỗi (`failed`) và danh sách `errors`; mỗi mẫu lỗi có `reason`, `detail` và số frame đã đọc (`decoded_frames`). `reason` là nguyên nhân đầu tiên theo thứ tự:
 
 | `reason` | Ý nghĩa |
 | --- | --- |
 | `missing_file` | Không tìm thấy file |
 | `checksum_mismatch` | SHA-256 khác inventory |
 | `unreadable` | Không đọc được thông số hoặc frame đầu |
-| `decode_error` | Decoder báo lỗi giữa chừng |
+| `decode_error` | Decoder báo lỗi giữa chừng, hoặc trả về frame hỏng |
 | `frame_count_mismatch` | Số frame giải mã được khác số frame container khai báo; bỏ qua nếu container không khai báo |
 | `missing_pts` | Có frame thiếu PTS; frame đó vẫn có dòng, với `pts` và `timestamp_s` để trống |
 
-Mẫu lỗi ở ba nguyên nhân đầu không được giải mã nên không có trong Manifest frame và stream metadata.
+Mẫu lỗi ở ba nguyên nhân đầu không được giải mã nên không có trong Manifest frame và stream metadata. File bị cắt cụt mà container không khai báo số frame (như MKV) vẫn có thể được tính là đạt.
 
-Mỗi mẫu đọc được ít nhất một frame có một contact sheet `outputs/contact_sheets/<take>_<camera>.jpg`: mỗi giây một frame theo thời điểm trình chiếu, tính từ frame đầu. Mỗi ô ghi `frame_index` và `timestamp_s` (làm tròn 3 chữ số) để tra về Manifest frame; frame thiếu PTS chỉ được lấy nếu là frame đầu, ghi "no PTS". Mẫu không còn đọc được frame nào thì ảnh cũ của nó bị xóa.
+Mỗi mẫu đọc được ít nhất một frame có một contact sheet `outputs/contact_sheets/<take>_<camera>.jpg`: mỗi giây một frame theo thời điểm trình chiếu, tính từ frame đầu. Mỗi ô ghi `frame_index` và `timestamp_s` (làm tròn 3 chữ số) để tra về Manifest frame; frame thiếu PTS chỉ được lấy nếu là frame đầu, ghi "no PTS". Mẫu không còn đọc được frame nào thì ảnh cũ của nó bị xóa. Nếu hai mẫu có contact sheet trùng tên (không phân biệt hoa thường), lệnh dừng trước khi giải mã với exit 1.
 
 Contact sheet chứa hình ảnh từ dataset. Theo điều khoản Ego-Exo4D, chỉ giữ ảnh trên máy: không commit, không đính kèm vào issue hay PR.
 
