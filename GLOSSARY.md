@@ -92,6 +92,10 @@ _Avoid_: Tập huấn luyện, tập đánh giá
 Đoạn có frame mất chi tiết trên toàn khung hình so với mức nét thường của chính **Camera** đó, do mất nét hoặc nhòe chuyển động (`blur`). Chỉ là **Nghi vấn**.
 _Avoid_: Mất nét (khi gồm cả nhòe chuyển động), che khuất
 
+**Che khuất**:
+Đoạn có vật ở gần ống kính che một phần khung hình: phần bị che mất chi tiết trong khi phần còn lại vẫn nét (`occlusion`). Chỉ là **Nghi vấn**. Người đi lại hoặc đứng gần camera là nội dung bình thường, không phải che khuất.
+_Avoid_: Mờ, vật bị vật khác che
+
 **Sai phơi sáng**:
 Đoạn có frame quá tối (`underexposed`) hoặc quá sáng (`overexposed`), đo bằng độ sáng trung bình của cả frame. Là **Nghi vấn** khi hình còn thông tin, vì cảnh tối thật trông giống thiếu sáng.
 _Avoid_: Lỗi ánh sáng, mờ

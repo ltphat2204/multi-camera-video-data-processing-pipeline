@@ -18,13 +18,14 @@ from src.inventory import load_inventory
 from src.smoke import load_config
 from src.temporal import load_times
 
-SCORES = ["brightness", "black_ratio", "clipped_ratio", "sharpness"]
+SCORES = ["brightness", "black_ratio", "clipped_ratio", "sharpness", "occlusion"]
 COLUMNS = ["take_id", "camera_id", "frame_index", "timestamp_s", *SCORES]
-# Upper end of each threshold: gray levels, and a share of the usual sharpness
+# Upper end of each threshold: gray levels, a share of the usual sharpness and one of blocks
 THRESHOLDS = {
     "underexposed_threshold": 255,
     "overexposed_threshold": 255,
     "blur_threshold": 1,
+    "occlusion_threshold": 1,
 }
 # Columns and rows of the blocks whose texture is compared over time
 GRID = (16, 9)
@@ -32,6 +33,8 @@ GRID = (16, 9)
 MERGE_GAP_S, MIN_LENGTH_S = Fraction(1, 5), Fraction(1, 10)
 # A frame with this share of black or clipped pixels has lost its picture
 LOST_RATIO = 0.9
+# A block below this share of its usual texture has lost it
+COVERED_RATIO = 0.1
 
 
 def load_thresholds(config_path):
@@ -98,11 +101,12 @@ def score_sample(uri, count):
         return scores, None, error
     ratios, usual = relative_energy(np.stack(blocks))
     # Blur lowers every block; a covered part of the picture leaves sharp ones
-    sharpness = [None] * len(scores)
+    sharpness = occlusion = [None] * len(scores)
     if ratios is not None:
         sharpness = np.percentile(ratios, 90, axis=1).tolist()
-    for score, value in zip(scores, sharpness):
-        score["sharpness"] = value
+        occlusion = (ratios < COVERED_RATIO).mean(axis=1).tolist()
+    for score, value, covered in zip(scores, sharpness, occlusion):
+        score["sharpness"], score["occlusion"] = value, covered
     return scores, usual, error
 
 
@@ -168,17 +172,22 @@ def exposure_findings(camera, times, scores, thresholds):
     )
 
 
-def blur_findings(camera, times, scores, thresholds):
+def texture_findings(camera, times, scores, thresholds):
     sharpness = [score["sharpness"] for score in scores]
+    occlusion = [score["occlusion"] for score in scores]
     limit = thresholds["blur_threshold"]
+    blurred = [value is not None and value < limit for value in sharpness]
+    # Blur and overexposure also take texture away, so they are not reported twice
+    covered = [
+        score["occlusion"] is not None
+        and score["occlusion"] > thresholds["occlusion_threshold"]
+        and not blur
+        and score["brightness"] <= thresholds["overexposed_threshold"]
+        for score, blur in zip(scores, blurred)
+    ]
     return interval_findings(
-        camera,
-        "blur",
-        times,
-        [value is not None and value < limit for value in sharpness],
-        sharpness,
-        min,
-    )
+        camera, "blur", times, blurred, sharpness, min
+    ) + interval_findings(camera, "occlusion", times, covered, occlusion, max)
 
 
 def verdict(findings, decode_error):
@@ -219,7 +228,7 @@ def build(inventory, output_dir, config):
         times = [time for _, time in frames[: len(scores)]]
         timed = scores[: len(times)]
         found = exposure_findings(camera, times, timed, thresholds)
-        found += blur_findings(camera, times, timed, thresholds)
+        found += texture_findings(camera, times, timed, thresholds)
         summary = {"camera_id": camera, "verdict": verdict(found, error)}
         if usual is not None:
             summary["usual_sharpness"] = usual
