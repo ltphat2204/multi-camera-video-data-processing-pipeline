@@ -96,6 +96,39 @@ uv run python -m src.frames benchmark
 
 Lệnh nhận `--inventory` và `--output-dir` như `build`, và chỉ chạy trên Windows. Mỗi chế độ đọc hết video và xuất BGR, chạy 3 lần trong tiến trình riêng. `decode_s` (gồm cả mở file) và `peak_rss_bytes` (gồm cả thư viện đã nạp) là trung vị. OpenCV chạy với số luồng mặc định; nó bỏ độ lệch đầu stream và trả 0 khi thiếu PTS, nên timestamp của nó có thể khác PyAV.
 
+Ghép frame giữa các camera của từng take theo thời điểm trình chiếu, ghi bảng ghép (`outputs/alignment.csv`) và báo cáo QA thời gian (`outputs/temporal_report.json`):
+
+```
+uv run python -m src.temporal build
+```
+
+Lệnh nhận `--inventory` và `--output-dir` như `frames build`, và đọc Manifest frame `frames.csv` trong thư mục đó, nên chạy `frames build` trước. Camera trong Manifest frame mà không có trong inventory bị bỏ qua.
+
+- Timestamp là `pts × time_base` tính bằng giây, không trừ thời điểm frame đầu.
+- Camera tham chiếu là camera đầu tiên theo thứ tự inventory có ít nhất một frame có PTS.
+- Ghép gần nhất, một-một giữa camera tham chiếu và từng camera còn lại. Tolerance là nửa chu kỳ frame của camera tham chiếu, chu kỳ là trung vị bước timestamp.
+
+`alignment.csv` có một dòng cho mỗi cặp (frame tham chiếu, camera còn lại), cộng một dòng cho mỗi frame không có đối ứng của camera còn lại:
+
+| Cột | Ý nghĩa |
+| --- | --- |
+| `take_id` | Take |
+| `reference_camera_id` | Camera tham chiếu; trống nếu take không có camera nào dùng được |
+| `reference_frame_index`, `reference_timestamp_s` | Frame phía tham chiếu; trống ở dòng riêng của frame không có đối ứng |
+| `camera_id` | Camera còn lại |
+| `frame_index`, `timestamp_s` | Frame phía camera còn lại; trống nếu frame tham chiếu không có đối ứng |
+| `delta_s` | `timestamp_s - reference_timestamp_s` của cặp đã ghép |
+| `status` | `matched` hoặc `unmatched` |
+
+Frame thiếu PTS không được ghép nhưng vẫn có dòng `unmatched`, với timestamp để trống.
+
+`temporal_report.json` có `takes`, mỗi take gồm `take_id`, `reference_camera_id`, `tolerance_s` và:
+
+- `cameras`: `frames` (số frame), `matched_frames` và `matched_ratio` (số và tỷ lệ frame có đối ứng; với camera tham chiếu là frame ghép được với ít nhất một camera), `coverage` (`start_s`, `end_s` của frame có PTS), `delta_s` (`first`, `last`, `median`, `max_abs` theo thứ tự thời gian; `null` với camera tham chiếu hoặc khi không ghép được frame nào).
+- `findings`: mỗi phát hiện có `camera_id`, `type`, `severity`, khoảng `start_s`–`end_s` và `value` (giá trị ước lượng, `null` nếu không có). Hiện có `missing_camera` (mức `error`): camera trong inventory không có frame nào có PTS; khoảng là coverage của camera tham chiếu.
+
+Có phát hiện mức `error` thì lệnh vẫn xử lý hết mọi take, ghi đủ kết quả rồi trả exit 1. Inventory hoặc Manifest frame thiếu hay sai cấu trúc thì dừng ngay với exit 1.
+
 Tạo tập đối chứng có lỗi biết trước từ bản 448px của tập con, theo [`configs/faults.yaml`](configs/faults.yaml):
 
 ```
