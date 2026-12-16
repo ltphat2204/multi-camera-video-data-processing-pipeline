@@ -1,7 +1,8 @@
 # Cases that `faults build` makes from every take of the subset: one fault in one camera.
 # level is in frames, except ms for offset and ppm for drift.
 # at is where the fault starts, as a fraction of the video, or which end is missing.
-threshold_take: cmu_bike08_5  # its cases choose thresholds, the others evaluate
+# The threshold take is the one with the stillest scene, where a freeze is hardest to tell.
+threshold_take: georgiatech_covid_14_7  # its cases choose thresholds, the others evaluate
 cases:
   - {type: missing_camera, camera: cam01}
   - {type: frame_gap, level: 1, at: 0.5, camera: cam02}
