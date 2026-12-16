@@ -78,7 +78,7 @@ Contact sheet chứa hình ảnh từ dataset: chỉ giữ trên máy, không co
 uv run python -m src.frames benchmark
 ```
 
-Đánh giá QA trên tập đối chứng có lỗi biết trước gồm nhiều bước phải làm đúng thứ tự: xem [hướng dẫn đánh giá](docs/technicals/evaluation.md).
+Đánh giá QA trên tập đối chứng có lỗi biết trước (`temporal evaluate`, `visual evaluate`) gồm nhiều bước phải làm đúng thứ tự: xem [hướng dẫn đánh giá](docs/technicals/evaluation.md).
 
 Chạy test (không cần dữ liệu Ego-Exo4D):
 

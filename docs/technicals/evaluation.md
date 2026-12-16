@@ -78,3 +78,51 @@ Lệnh đọc `temporal_report.json` và `frame_diffs.csv` trong `--output-dir` 
 Một phát hiện đúng khi cùng ca, đúng camera và đúng loại; `frame_gap` và `freeze` còn phải có IoU với khoảng của nhãn từ 0,5 trở lên. Mỗi nhãn chỉ nhận một phát hiện; mọi phát hiện còn lại là báo động giả, gồm cả phát hiện ở ca sạch, đứng hình tự nhiên và sai loại (sai loại còn tính một bỏ sót). Phát hiện giữa hai camera (`camera_id` là `null`) không chỉ ra camera nào sai nên không bao giờ được tính là đúng.
 
 Đánh giá xong thì exit 0, dù kết quả cao hay thấp. Đầu vào thiếu, sai cấu trúc, hoặc nhãn và báo cáo không cùng danh sách ca thì dừng ngay với exit 1. Lệnh cũng dừng nếu kết quả đã cũ: `labels.csv` mới hơn `frames.csv`, hoặc `frames.csv` mới hơn `temporal_report.json` (theo thời gian sửa file), nên sau `faults build` phải chạy lại cả `frames build` và `temporal build`. Kết quả đánh giá chỉ giữ trên máy.
+
+## Đánh giá QA hình ảnh
+
+Đây là lệnh duy nhất của QA hình ảnh đọc nhãn:
+
+```
+uv run python -m src.visual evaluate
+```
+
+Lệnh đọc:
+
+- `--labels-dir` (mặc định `data/fault_labels/visual`): `labels.csv` của tập đối chứng lỗi hình ảnh và `qr_labels.csv`.
+- `--output-dir` (mặc định `outputs/visual_faults`): `visual_report.json` của tập đối chứng.
+- `--source-output-dir` (mặc định `outputs`): `visual_report.json` của video gốc.
+
+Cả hai thư mục kết quả cần `frames.csv` đã dùng để tạo báo cáo:
+
+```
+uv run python -m src.frames build --inventory data/visual_faults/inventory.csv --output-dir outputs/visual_faults
+uv run python -m src.visual build --inventory data/visual_faults/inventory.csv --output-dir outputs/visual_faults
+uv run python -m src.frames build
+uv run python -m src.visual build
+```
+
+`qr_labels.csv` do người viết và duyệt, chỉ giữ trên máy. Mỗi dòng là một đoạn điện thoại QR che ống kính (được tính là `occlusion`) trong một video gốc:
+
+| Cột | Ý nghĩa |
+| --- | --- |
+| `take_id`, `camera_id` | Mẫu gốc, phải có trong báo cáo của video gốc |
+| `start_s`, `end_s` | Khoảng nửa mở `[start_s, end_s)` theo thời điểm trình chiếu (giây), `start_s` nhỏ hơn `end_s` |
+
+```
+take_id,camera_id,start_s,end_s
+<take>,cam01,1.2,3.4
+```
+
+Không có đoạn QR nào thì file chỉ gồm dòng tiêu đề.
+
+Một phát hiện đúng khi cùng ca, đúng camera, đúng loại và có IoU với khoảng của nhãn từ 0,5 trở lên. Mỗi nhãn chỉ nhận một phát hiện; mọi phát hiện còn lại là báo động giả, gồm cả đoạn tối tự nhiên. Sai loại tính một báo động giả và một bỏ sót. Ngoại lệ: trong một ca, phát hiện `occlusion` khớp (cùng tiêu chí) một đoạn QR của mẫu nguồn thì không tính đúng hay sai.
+
+`visual_evaluation.json` được ghi vào `--output-dir`, gồm:
+
+- `splits`: với `threshold` và `evaluation`, mỗi loại có `tp`, `fp`, `fn`, `precision`, `recall`, `f1`; mẫu số bằng 0 thì tỷ lệ là `null`.
+- `levels`: theo tập, loại và `level` của nhãn: `tp`, `fn`, `recall`.
+- `qr`: các đoạn QR chấm một lần trên báo cáo của video gốc, cùng các khóa như một loại trong `splits`. Chỉ xét phát hiện `occlusion`; phát hiện `occlusion` không khớp đoạn QR nào là báo động giả.
+- `decode_errors`: mẫu có `decode_error` ở một trong hai báo cáo.
+
+Đánh giá xong thì exit 0, dù kết quả cao hay thấp. Đầu vào thiếu, sai cấu trúc, nhãn và báo cáo không cùng danh sách ca, hoặc đoạn QR trỏ tới mẫu không có trong báo cáo thì dừng ngay với exit 1. Lệnh cũng dừng nếu kết quả đã cũ (theo thời gian sửa file): `labels.csv` mới hơn `frames.csv` của tập đối chứng, hoặc `frames.csv` mới hơn `visual_report.json` cùng thư mục. Lệnh không kiểm tra cấu hình ngưỡng, nên đổi ngưỡng thì phải tự chạy lại `visual build`. Kết quả đánh giá chỉ giữ trên máy.
