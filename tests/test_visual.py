@@ -51,7 +51,7 @@ def test_clean_video_passes_and_every_frame_is_scored(tmp_path):
     rows = read_scores(tmp_path)
     assert list(rows[0]) == [
         "take_id", "camera_id", "frame_index", "timestamp_s",
-        "brightness", "black_ratio", "clipped_ratio", "sharpness",
+        "brightness", "black_ratio", "clipped_ratio", "sharpness", "occlusion",
     ]  # fmt: skip
     assert [(row["frame_index"], row["timestamp_s"]) for row in rows] == [
         (str(index), str(index / 10)) for index in range(10)
@@ -236,7 +236,7 @@ def test_error_finding_fails_a_sample_that_was_not_fully_decoded(tmp_path):
 def test_thresholds_come_from_the_config(tmp_path):
     config = tmp_path / "config.yaml"
     config.write_text(
-        "underexposed_threshold: 10\noverexposed_threshold: 100\nblur_threshold: 0.4\n",
+        "underexposed_threshold: 10\noverexposed_threshold: 100\nblur_threshold: 0.4\nocclusion_threshold: 0.2\n",
         encoding="utf-8",
     )
     video = make_painted_video(tmp_path / "cam01.mp4", ("0x141414", 3, 5))
@@ -252,10 +252,13 @@ def test_thresholds_come_from_the_config(tmp_path):
     "content",
     [
         None,
-        "underexposed_threshold: 40\nblur_threshold: 0.4\n",
-        "underexposed_threshold: 40\noverexposed_threshold: high\nblur_threshold: 0.4\n",
-        "underexposed_threshold: 40\noverexposed_threshold: 300\nblur_threshold: 0.4\n",
+        "underexposed_threshold: 40\nblur_threshold: 0.4\nocclusion_threshold: 0.2\n",
+        "underexposed_threshold: 40\noverexposed_threshold: high\nblur_threshold: 0.4\nocclusion_threshold: 0.2\n",
+        "underexposed_threshold: 40\noverexposed_threshold: 300\nblur_threshold: 0.4\nocclusion_threshold: 0.2\n",
         "underexposed_threshold: 40\noverexposed_threshold: 215\n",
+        "underexposed_threshold: 40\noverexposed_threshold: 215\nblur_threshold: 0.4\n",
+        "underexposed_threshold: 40\noverexposed_threshold: 215\nblur_threshold: 0.4\n"
+        "occlusion_threshold: 1\n",
         "underexposed_threshold: 40\noverexposed_threshold: 215\nblur_threshold: 1\n",
         "underexposed_threshold: [\n",
     ],
@@ -351,7 +354,7 @@ def test_sheet_is_removed_when_findings_are_gone_and_m01_sheet_is_kept(tmp_path)
 
     config = tmp_path / "config.yaml"
     config.write_text(
-        "underexposed_threshold: 10\noverexposed_threshold: 200\nblur_threshold: 0.4\n",
+        "underexposed_threshold: 10\noverexposed_threshold: 200\nblur_threshold: 0.4\nocclusion_threshold: 0.2\n",
         encoding="utf-8",
     )
     result = run_visual(tmp_path, "--config", str(config))
@@ -435,3 +438,57 @@ def test_video_without_texture_has_no_sharpness(tmp_path):
     [camera] = read_report(tmp_path)["takes"][0]["cameras"]
     assert (camera["verdict"], camera["usual_sharpness"]) == ("pass", 0)
     assert {row["sharpness"] for row in read_scores(tmp_path)} == {""}
+
+
+def test_covered_part_of_the_picture_is_an_occlusion_suspicion(tmp_path):
+    video = make_textured_video(
+        tmp_path / "cam01.mp4",
+        f"drawbox=w=iw/2:color=0x282828:t=fill:{during(5, 8)}",
+        # Strong pattern on top, faint below, so which half is textured is not noise
+        lum=checker(contrast="if(lt(Y,120),60,10)"),
+    )
+
+    result = build_visual(tmp_path, video)
+
+    assert result.returncode == 0, result.stderr
+    verdict, findings = read_take(tmp_path)
+    assert verdict == "review"
+    assert intervals(findings) == [("occlusion", "suspicion", 0.5, 0.9)]
+    # Half of the blocks lost their texture
+    assert findings[0]["value"] == pytest.approx(0.5, abs=0.07)
+    rows = read_scores(tmp_path)
+    assert float(rows[0]["occlusion"]) == 0
+    assert float(rows[6]["occlusion"]) == pytest.approx(0.5, abs=0.07)
+
+
+@pytest.mark.parametrize(
+    ("level", "painted", "expected"),
+    [
+        # The whole picture is blurred: every block loses its texture
+        (128, f"gblur=sigma=4:{during(5, 8)}", [("blur", "suspicion")]),
+        # A sharp part is left, but the frame is too bright
+        (
+            180,
+            f"drawbox=w=iw/2:color=white:t=fill:{during(5, 8)}",
+            [("overexposed", "suspicion")],
+        ),
+        # A covered lens is blur, and underexposed when dark
+        (
+            128,
+            f"drawbox=color=black:t=fill:{during(5, 8)}",
+            [("underexposed", "error"), ("blur", "suspicion")],
+        ),
+    ],
+    ids=["blurred", "overexposed", "lens covered"],
+)
+def test_frames_of_another_fault_are_not_occlusion(tmp_path, level, painted, expected):
+    video = make_textured_video(
+        tmp_path / "cam01.mp4", painted, lum=checker(level=level)
+    )
+
+    build_visual(tmp_path, video)
+
+    _, findings = read_take(tmp_path)
+    assert intervals(findings) == [(*found, 0.5, 0.9) for found in expected]
+    # The score itself is high; only the finding is left out
+    assert float(read_scores(tmp_path)[6]["occlusion"]) > 0.2

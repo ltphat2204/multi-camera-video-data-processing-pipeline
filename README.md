@@ -65,7 +65,7 @@ Xử lý dữ liệu, theo thứ tự:
 uv run python -m src.frames build      # giải mã, ghi Manifest frame và contact sheet
 uv run python -m src.frames check      # đối chiếu kết quả với FFprobe
 uv run python -m src.temporal build    # ghép camera và QA thời gian
-uv run python -m src.visual build      # chấm phơi sáng, độ nét; kết luận QA từng camera
+uv run python -m src.visual build      # chấm phơi sáng, độ nét, che khuất; kết luận QA từng camera
 ```
 
 Lệnh trả exit 1 khi có mẫu lỗi, sai lệch hoặc phát hiện mức `error`.
@@ -90,7 +90,7 @@ uv run pytest
 
 - [Giải mã và Manifest frame](docs/technicals/frames.md): file kết quả, mã lỗi, contact sheet, benchmark.
 - [QA thời gian](docs/technicals/temporal.md): quy tắc ghép camera, loại phát hiện, timesync, đứng hình, giới hạn.
-- [QA hình ảnh](docs/technicals/visual.md): điểm từng frame, phát hiện phơi sáng và mờ, kết luận từng camera, contact sheet của phát hiện.
+- [QA hình ảnh](docs/technicals/visual.md): điểm từng frame, phát hiện phơi sáng, mờ và che khuất, kết luận từng camera, contact sheet của phát hiện.
 - [Tập đối chứng và đánh giá](docs/technicals/evaluation.md): cách tạo lỗi, nhãn, quy trình chọn ngưỡng.
 - [Dữ liệu](data/README.md), [đặc tả](docs/spec.md), [thuật ngữ](GLOSSARY.md).
 
