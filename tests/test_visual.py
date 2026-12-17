@@ -11,8 +11,15 @@ from test_frames import ROOT, make_video, run_build, write_inventory
 
 
 def run_visual(tmp_path, *options):
+    # The painted videos are made for these, not for the locked configs/visual.yaml.
+    config = tmp_path / "test_thresholds.yaml"
+    config.write_text(
+        "underexposed_threshold: 40\noverexposed_threshold: 215\n"
+        "blur_threshold: 0.4\nocclusion_threshold: 0.2\n",
+        encoding="utf-8",
+    )
     return subprocess.run(
-        [sys.executable, "-m", "src.visual", "build"]
+        [sys.executable, "-m", "src.visual", "build", "--config", str(config)]
         + ["--inventory", str(tmp_path / "inventory.csv")]
         + ["--output-dir", str(tmp_path / "results"), *options],
         cwd=ROOT,
@@ -41,7 +48,7 @@ def test_clean_video_passes_and_every_frame_is_scored(tmp_path):
     report = read_report(tmp_path)
     assert report["takes"][0]["cameras"][0].pop("usual_sharpness") > 0
     assert report == {
-        "thresholds": yaml.safe_load((ROOT / "configs/visual.yaml").read_bytes()),
+        "thresholds": yaml.safe_load((tmp_path / "test_thresholds.yaml").read_bytes()),
         "takes": [
             {
                 "take_id": "take_a",

@@ -1,8 +1,8 @@
-# Provisional: locked once chosen on the threshold set of the fault cases.
+# Locked: chosen on the threshold set of the fault cases (cmu_bike08_5) by visual evaluate.
 # Mean gray level (0-255, full range) of a frame at its original resolution.
-underexposed_threshold: 40   # underexposed below this
-overexposed_threshold: 215   # overexposed above this
+underexposed_threshold: 50.5   # underexposed below this
+overexposed_threshold: 135   # overexposed above this
 # Sharpness of a frame as a share of what is usual for its camera
-blur_threshold: 0.4          # blur below
+blur_threshold: 0.545          # blur below
 # Share of the textured blocks that lost their texture, in frames neither blurred nor overexposed
-occlusion_threshold: 0.2     # occlusion above
+occlusion_threshold: 0.1042     # occlusion above
