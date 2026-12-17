@@ -225,7 +225,8 @@ def load_scores(path):
 def suggest_thresholds(path, labels, qr):
     """Return for each threshold the value with the best F1 on the threshold set, or None.
 
-    The value is the middle of the widest range of values that share the best F1.
+    The value is the middle of the widest range of values that share the best F1. For
+    occlusion it is the top of that range, as a person near the camera scores low in it.
     """
     cases = [label for label in labels if label["split"] == "threshold"]
     wanted = {label["take_id"] for label in cases}
@@ -283,7 +284,7 @@ def suggest_thresholds(path, labels, qr):
         proposals[name] = None
         if ranges:
             low, high, tried = max(ranges, key=lambda found: found[1] - found[0])
-            middle = (low + high) / 2
+            middle = tried[-1] if kind == "occlusion" else (low + high) / 2
             value = round(middle, 6)
             found = counts(kind, find, thresholds | {name: value})
             # Scores are not rounded as the limits are, so the middle was never tried

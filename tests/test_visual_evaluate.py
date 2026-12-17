@@ -377,6 +377,16 @@ def test_each_threshold_is_the_middle_of_its_best_range(tmp_path):
     assert "precision" not in result.stdout
 
 
+def test_occlusion_takes_the_top_of_its_best_range(tmp_path):
+    covered = frames(occlusion=0.5)
+    covered[4]["occlusion"] = 0.3
+
+    _, proposals = suggest(tmp_path, FAULT_LABELS, FAULTS | {"covered": covered})
+
+    # Every limit up to 0.5 finds it; between 0.3 and 0.5 people nearby are left out best
+    assert values(proposals)["occlusion_threshold"] == 0.4
+
+
 def test_the_evaluation_set_does_not_move_a_threshold(tmp_path):
     labels = [*FAULT_LABELS, threshold_label("held", "clean", split="evaluation")]
     held = frames(brightness=50, sharpness=0.8, occlusion=0.3)

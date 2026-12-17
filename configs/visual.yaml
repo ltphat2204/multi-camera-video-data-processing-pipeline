@@ -5,4 +5,4 @@ overexposed_threshold: 135   # overexposed above this
 # Sharpness of a frame as a share of what is usual for its camera
 blur_threshold: 0.545          # blur below
 # Share of the textured blocks that lost their texture, in frames neither blurred nor overexposed
-occlusion_threshold: 0.1042     # occlusion above
+occlusion_threshold: 0.17365   # occlusion above

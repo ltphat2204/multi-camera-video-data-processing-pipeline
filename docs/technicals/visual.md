@@ -43,7 +43,7 @@ Chỉ giá trị 16×9 của mỗi frame được giữ trong bộ nhớ.
 
 Ống kính bị che kín được báo `blur`, kèm `underexposed` nếu ảnh tối; không có loại riêng.
 
-Các trường hợp khác là mức `suspicion`. Các ngưỡng trong `configs/visual.yaml` đã khóa, được chọn trên tập chọn ngưỡng và không sửa sau khi đã xem kết quả đánh giá; cách chọn ở [hướng dẫn đánh giá](evaluation.md#đánh-giá-qa-hình-ảnh).
+Các trường hợp khác là mức `suspicion`. Các ngưỡng trong `configs/visual.yaml` đã khóa, được chọn trên tập chọn ngưỡng. `occlusion_threshold` đã được chọn lại một lần sau khi xem kết quả đánh giá; cách chọn và lý do ở [hướng dẫn đánh giá](evaluation.md#đề-xuất-ngưỡng).
 
 - Khoảng là nửa mở `[start_s, end_s)` theo thời điểm trình chiếu: từ frame đầu bị gắn cờ đến frame không bị gắn cờ kế tiếp; frame cuối video kéo dài bằng bước liền trước. Frame thiếu PTS bị bỏ qua.
 - Hai đoạn cùng loại cách nhau dưới 0,2 giây được nối, sau đó đoạn ngắn hơn 0,1 giây bị bỏ, kể cả đoạn đen hoàn toàn.
@@ -74,6 +74,7 @@ Exit 1 khi có phát hiện mức `error`, `decode_error`, `texture_error` hoặ
 
 ## Giới hạn của phát hiện che khuất
 
+- Không phân biệt được người với vật che, chỉ dựa vào tỷ lệ ô bị che. Người đứng rất gần camera vẫn có thể bị báo `occlusion`, và có thể che nhiều ô hơn một điện thoại QR thật, nên không ngưỡng nào tách được hết hai trường hợp. Ngược lại, vật che nhỏ hoặc chỉ hiện trong khoảng 0,1 giây có thể bị bỏ sót.
 - Dễ bỏ sót vật che trên tường trơn, vì phần bị che vốn không có nhiều texture để mất.
 - Không phát hiện được vật che quá nửa thời lượng, vì khi đó vật che là mức thường.
 - Ống kính bị che kín không được báo `occlusion` mà là `blur`.
