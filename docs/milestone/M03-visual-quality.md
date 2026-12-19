@@ -30,5 +30,5 @@ Biến lỗi thị giác thành tín hiệu QA có thể kiểm tra tự động
 
 ## Kiểm chứng đầu ra
 
-- [ ] Đo precision, recall, F1 theo loại lỗi trên tập kiểm chứng.
-- [ ] Phân tích cảnh tối hợp lệ, bề mặt ít texture, chuyển động nhanh và các false alarm.
+- [x] Đo precision, recall, F1 theo loại lỗi trên tập kiểm chứng.
+- [x] Phân tích cảnh tối hợp lệ, bề mặt ít texture, chuyển động nhanh và các false alarm.

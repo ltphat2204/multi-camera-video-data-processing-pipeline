@@ -74,6 +74,7 @@ Chạy từ gốc repo, sau khi [cài đặt](../README.md#cài-đặt).
 
 - `data/raw/`: dữ liệu gốc, không sửa.
 - `data/faults/`: bản sao video đã chèn lỗi.
-- `data/fault_labels/`: nhãn của các lỗi đó. QA không được đọc thư mục này.
+- `data/visual_faults/`: bản sao video đã chèn lỗi hình ảnh.
+- `data/fault_labels/`: nhãn của các lỗi đó, gồm `data/fault_labels/visual/` cho lỗi hình ảnh. QA không được đọc thư mục này.
 
-Hai thư mục lỗi được tạo khi milestone M02 và M03 cần; M02 tạo chúng bằng `uv run python -m src.faults build`.
+Các thư mục này được tạo khi milestone M02 và M03 cần. M02 tạo bằng `uv run python -m src.faults build`; M03 thêm `--config configs/visual_faults.yaml`.

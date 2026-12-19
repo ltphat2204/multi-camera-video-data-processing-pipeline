@@ -65,6 +65,7 @@ Xử lý dữ liệu, theo thứ tự:
 uv run python -m src.frames build      # giải mã, ghi Manifest frame và contact sheet
 uv run python -m src.frames check      # đối chiếu kết quả với FFprobe
 uv run python -m src.temporal build    # ghép camera và QA thời gian
+uv run python -m src.visual build      # chấm phơi sáng, độ nét, che khuất; kết luận QA từng camera
 ```
 
 Lệnh trả exit 1 khi có mẫu lỗi, sai lệch hoặc phát hiện mức `error`.
@@ -77,7 +78,7 @@ Contact sheet chứa hình ảnh từ dataset: chỉ giữ trên máy, không co
 uv run python -m src.frames benchmark
 ```
 
-Đánh giá QA trên tập đối chứng có lỗi biết trước gồm nhiều bước phải làm đúng thứ tự: xem [hướng dẫn đánh giá](docs/technicals/evaluation.md).
+Đánh giá QA trên tập đối chứng có lỗi biết trước (`temporal evaluate`, `visual evaluate`) gồm nhiều bước phải làm đúng thứ tự: xem [hướng dẫn đánh giá](docs/technicals/evaluation.md).
 
 Chạy test (không cần dữ liệu Ego-Exo4D):
 
@@ -89,6 +90,7 @@ uv run pytest
 
 - [Giải mã và Manifest frame](docs/technicals/frames.md): file kết quả, mã lỗi, contact sheet, benchmark.
 - [QA thời gian](docs/technicals/temporal.md): quy tắc ghép camera, loại phát hiện, timesync, đứng hình, giới hạn.
+- [QA hình ảnh](docs/technicals/visual.md): điểm từng frame, phát hiện phơi sáng, mờ và che khuất, kết luận từng camera, contact sheet của phát hiện.
 - [Tập đối chứng và đánh giá](docs/technicals/evaluation.md): cách tạo lỗi, nhãn, quy trình chọn ngưỡng.
 - [Dữ liệu](data/README.md), [đặc tả](docs/spec.md), [thuật ngữ](GLOSSARY.md).
 
@@ -98,6 +100,6 @@ uv run pytest
 - [x] [M00B: Dataset Setup](docs/milestone/M00B-dataset-setup.md)
 - [x] [M01: Video Inspection & Decoding](docs/milestone/M01-video-inspection-decoding.md)
 - [x] [M02: Multi-Camera Ingestion & Temporal Integrity](docs/milestone/M02-temporal-integrity.md)
-- [ ] [M03: Visual Quality Assessment](docs/milestone/M03-visual-quality.md)
+- [x] [M03: Visual Quality Assessment](docs/milestone/M03-visual-quality.md)
 - [ ] [M04: Dataset Storage & Packaging](docs/milestone/M04-storage-packaging.md)
 - [ ] [M05: Integrated Pipeline & Benchmark](docs/milestone/M05-integrated-pipeline.md)

@@ -4,7 +4,7 @@ from bisect import bisect_right
 
 from src import freeze
 from src.check import read_csv
-from src.faults import LABEL_COLUMNS
+from src.faults import LABEL_COLUMNS, VISUAL_TYPES
 
 TYPES = ["missing_camera", "frame_gap", "freeze", "offset", "drift"]
 TYPES += ["missing_coverage", "duplicate_pts"]  # no case injects the last one
@@ -28,9 +28,9 @@ def parse_label(row):
     return row
 
 
-def load_report(path):
-    """Return the findings and the decode errors of each take of a temporal report."""
-    findings, decode_errors = {}, []
+def load_report(path, types=TYPES, timed=TIMED):
+    """Return the findings of each take of a QA report, its samples and decode errors."""
+    findings, samples, decode_errors = {}, set(), []
     try:
         for take in json.loads(path.read_bytes())["takes"]:
             take_id = take["take_id"]
@@ -38,14 +38,15 @@ def load_report(path):
                 raise ValueError(f"take {take_id} is listed twice")
             for finding in take["findings"]:
                 kind = finding["type"]
-                if kind not in TYPES:
+                if kind not in types:
                     raise ValueError(f"unknown finding type {kind!r}")
                 finding["camera_id"]  # null when only two cameras are left
-                if kind in TIMED:
+                if kind in timed:
                     float(finding["start_s"]), float(finding["end_s"])
                 if kind in ESTIMATED:
                     float(finding["value"])
             findings[take_id] = take["findings"]
+            samples |= {(take_id, camera["camera_id"]) for camera in take["cameras"]}
             decode_errors += [
                 f"{take_id}/{camera['camera_id']}"
                 for camera in take["cameras"]
@@ -55,7 +56,7 @@ def load_report(path):
         sys.exit(f"Cannot read {path}: {error.strerror}")
     except (ValueError, TypeError, KeyError) as error:
         sys.exit(f"Invalid {path}: {error!r}")
-    return findings, decode_errors
+    return findings, samples, decode_errors
 
 
 def overlap(label, finding):
@@ -180,7 +181,7 @@ def suggest_threshold(labels, samples):
     return best
 
 
-def refuse_stale(paths):
+def refuse_stale(paths, rerun="frames build and temporal build"):
     """Exit if a file of the chain is newer than the one made from it."""
     try:
         times = [path.stat().st_mtime_ns for path in paths]
@@ -189,18 +190,12 @@ def refuse_stale(paths):
     for i in range(1, len(paths)):
         if times[i - 1] > times[i]:
             sys.exit(
-                f"{paths[i]} is older than {paths[i - 1]}: "
-                "run frames build and temporal build again"
+                f"{paths[i]} is older than {paths[i - 1]}: run {rerun} again"
             )
 
 
-def evaluate(output_dir, labels_dir):
-    labels_path = labels_dir / "labels.csv"
-    report_path = output_dir / "temporal_report.json"
-    labels = read_csv(labels_path, LABEL_COLUMNS, parse_label)
-    findings, decode_errors = load_report(report_path)
-    samples = load_differences(output_dir / "frame_diffs.csv")
-
+def check_cases(labels, findings, labels_path, report_path):
+    """Exit unless the labels and the report list the same cases, each once."""
     cases = [label["take_id"] for label in labels]
     if len(set(cases)) != len(cases):
         sys.exit(f"Invalid {labels_path}: a case is listed twice")
@@ -210,6 +205,16 @@ def evaluate(output_dir, labels_dir):
             f"{labels_path} and {report_path} do not list the same cases, "
             f"such as {differing[0]}"
         )
+
+
+def evaluate(output_dir, labels_dir):
+    labels_path = labels_dir / "labels.csv"
+    report_path = output_dir / "temporal_report.json"
+    labels = read_csv(labels_path, LABEL_COLUMNS, parse_label)
+    findings, _, decode_errors = load_report(report_path)
+    samples = load_differences(output_dir / "frame_diffs.csv")
+
+    check_cases(labels, findings, labels_path, report_path)
     refuse_stale([labels_path, output_dir / "frames.csv", report_path])
 
     splits, estimates = score(labels, findings)
@@ -234,3 +239,172 @@ def evaluate(output_dir, labels_dir):
     else:
         print("suggested freeze_threshold: none, no labelled freeze can be detected")
     print(f"{path}: {len(labels)} cases")
+
+
+QR_COLUMNS = ["take_id", "camera_id", "start_s", "end_s"]
+
+
+def parse_visual_label(row):
+    kind = row["fault_type"]
+    if kind not in (*VISUAL_TYPES, "clean") or not row["camera_id"]:
+        raise ValueError("needs a known fault_type and a camera_id")
+    if row["split"] not in SPLITS:
+        raise ValueError(f"split must be one of {SPLITS}")
+    if kind != "clean":
+        if not row["level"]:
+            raise ValueError("needs a level")
+        row["start_s"], row["end_s"] = float(row["start_s"]), float(row["end_s"])
+    return row
+
+
+def parse_qr_label(row):
+    """A segment of a source video where a QR phone occludes the camera."""
+    row["start_s"], row["end_s"] = float(row["start_s"]), float(row["end_s"])
+    if not row["start_s"] < row["end_s"]:
+        raise ValueError("start_s must be before end_s")
+    return row | {"fault_type": "occlusion"}
+
+
+def matches_label(label, finding):
+    """Right type, right camera and enough overlap."""
+    return (
+        finding["type"] == label["fault_type"]
+        and finding["camera_id"] == label["camera_id"]
+        and overlap(label, finding) >= 0.5 - ROUNDING
+    )
+
+
+def match(labels, findings):
+    """Give each label at most one finding; return the labels hit and the rest found."""
+    hits, rest = [], list(findings)
+    for label in labels:
+        hit = next((entry for entry in rest if matches_label(label, entry)), None)
+        if hit:
+            hits.append(label)
+            rest.remove(hit)
+    return hits, rest
+
+
+def with_f1(tp, fp, fn):
+    total = 2 * tp + fp + fn
+    return rates(tp, fp, fn) | {"f1": 2 * tp / total if total else None}
+
+
+def score_visual(labels, findings, qr):
+    """Return the counts per split and type, and the recall per level."""
+    counts = {split: {kind: [0, 0, 0] for kind in VISUAL_TYPES} for split in SPLITS}
+    levels = {split: {} for split in SPLITS}
+    for label in labels:
+        split, fault = label["split"], label["fault_type"]
+        hits, rest = match([label], findings[label["take_id"]])
+        # The QR phone of the source video is in its cases too: neither right nor wrong
+        phones = [
+            phone
+            for phone in qr
+            if (phone["take_id"], phone["camera_id"])
+            == (label["source_take_id"], label["camera_id"])
+        ]
+        for entry in rest:
+            if not any(matches_label(phone, entry) for phone in phones):
+                counts[split][entry["type"]][1] += 1
+        if fault == "clean":
+            continue
+        counts[split][fault][0 if hits else 2] += 1
+        level = levels[split].setdefault(fault, {}).setdefault(label["level"], [0, 0])
+        level[0 if hits else 1] += 1
+    splits = {
+        split: {kind: with_f1(*count) for kind, count in kinds.items()}
+        for split, kinds in counts.items()
+    }
+    by_level = {
+        split: {
+            kind: {
+                level: {"tp": tp, "fn": fn, "recall": tp / (tp + fn)}
+                for level, (tp, fn) in found.items()
+            }
+            for kind, found in kinds.items()
+        }
+        for split, kinds in levels.items()
+    }
+    return splits, by_level
+
+
+def score_qr(qr, findings):
+    """Count the real QR segments against the occlusions found on the source videos."""
+    hits, false_alarms = 0, 0
+    for take_id, entries in findings.items():
+        phones = [phone for phone in qr if phone["take_id"] == take_id]
+        occlusions = [entry for entry in entries if entry["type"] == "occlusion"]
+        found, rest = match(phones, occlusions)
+        hits += len(found)
+        false_alarms += len(rest)
+    return with_f1(hits, false_alarms, len(qr) - hits)
+
+
+def evaluate_visual(output_dir, labels_dir, source_output_dir, suggest, thresholds):
+    """Compare the visual reports of the cases and of the source videos with labels."""
+    labels_path = labels_dir / "labels.csv"
+    qr_path = labels_dir / "qr_labels.csv"
+    report_path = output_dir / "visual_report.json"
+    scores_path = output_dir / "visual_scores.csv"
+    source_path = source_output_dir / "visual_report.json"
+    labels = read_csv(labels_path, LABEL_COLUMNS, parse_visual_label)
+    qr = read_csv(qr_path, QR_COLUMNS, parse_qr_label)
+    findings, samples, decode_errors = load_report(report_path, VISUAL_TYPES, VISUAL_TYPES)
+    source, source_samples, source_errors = load_report(source_path, VISUAL_TYPES, VISUAL_TYPES)
+
+    for path in (report_path, source_path):
+        if json.loads(path.read_bytes()).get("thresholds") != thresholds:
+            sys.exit(
+                f"{path} was not made with the thresholds of the config: "
+                "run visual build again"
+            )
+    check_cases(labels, findings, labels_path, report_path)
+    for label in labels:
+        if (label["take_id"], label["camera_id"]) not in samples:
+            sys.exit(
+                f"{report_path} has no {label['take_id']}/{label['camera_id']}, "
+                f"which {labels_path} lists"
+            )
+    for phone in qr:
+        if (phone["take_id"], phone["camera_id"]) not in source_samples:
+            sys.exit(
+                f"{source_path} has no {phone['take_id']}/{phone['camera_id']}, "
+                f"which {qr_path} lists"
+            )
+    rerun = "frames build and visual build"
+    chain = [labels_path, output_dir / "frames.csv", scores_path, report_path]
+    refuse_stale(chain, rerun)
+    # The QR labels are made by watching the videos, so they may be newer than a report
+    refuse_stale([source_output_dir / "frames.csv", source_path], rerun)
+
+    splits, levels = score_visual(labels, findings, qr)
+    decode_errors += source_errors
+    proposals = suggest(scores_path, labels, qr)
+    result = {
+        "thresholds": proposals,
+        "splits": splits,
+        "levels": levels,
+        "qr": score_qr(qr, source),
+        "decode_errors": decode_errors,
+    }
+    path = output_dir / "visual_evaluation.json"
+    try:
+        path.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
+    except OSError as error:
+        sys.exit(f"Cannot write {path}: {error.strerror}")
+
+    for sample in decode_errors:
+        print(f"{sample}: decode_error: evaluated on what could be decoded")
+    for name, proposal in proposals.items():
+        if proposal:
+            # Fixed point: YAML would read an exponent such as 4e-05 as text
+            print(f"suggested {name}: {proposal['value']:.6f}")
+        elif name == "occlusion_threshold" and not all(
+            proposals[other] for other in ("blur_threshold", "overexposed_threshold")
+        ):
+            why = "needs blur_threshold and overexposed_threshold"
+            print(f"suggested {name}: none, {why}")
+        else:
+            print(f"suggested {name}: none, no labelled fault can be detected")
+    print(f"{path}: {len(labels)} cases, {len(qr)} QR segments")
