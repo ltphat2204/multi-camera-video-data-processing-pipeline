@@ -70,7 +70,12 @@ Exit 1 khi có phát hiện mức `error`, `decode_error`, `texture_error` hoặ
 
 - Không phát hiện được camera mất nét suốt video (hoặc mờ quá nửa thời lượng), vì khi đó mờ là mức thường. Xem `usual_sharpness`.
 - Cách so với mức thường của từng ô giả định camera đứng yên.
+- Nhòe nhẹ có thể vẫn trên `blur_threshold` mà bị báo `occlusion`, vì các ô ít nét hơn mất texture trước.
 - Không phân biệt được ống kính bị che kín với mờ rất nặng. Frame cháy sáng mất texture cũng bị báo `blur`.
+
+## Giới hạn của phát hiện sai phơi sáng
+
+- Thường bỏ sót thiếu sáng nhẹ (khoảng −2 EV) ở cảnh vốn sáng. Ngưỡng là một mức độ sáng cố định, không so với mức thường của camera, nên cảnh sáng bị tối đi vẫn có thể nằm trên ngưỡng. Ngưỡng được giữ thấp để cảnh tối tự nhiên không bị báo oan.
 
 ## Giới hạn của phát hiện che khuất
 
