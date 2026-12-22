@@ -78,6 +78,12 @@ uv run python -m src.release build 1.0.0
 
 Bản phát hành nằm trong `outputs/releases/1.0.0/`. Lệnh trả exit 0 kể cả khi có mẫu lỗi vì Kết luận QA nằm trong dữ liệu, và exit 1 khi từ chối đóng gói. Bản phát hành chứa checksum và số đo của dataset: chỉ giữ trên máy.
 
+[Kiểm tra](docs/technicals/release.md#kiểm-tra) một bản phát hành còn nguyên vẹn hay không; lệnh in mọi sai lệch và trả exit 1 khi có:
+
+```
+uv run python -m src.release check 1.0.0
+```
+
 Contact sheet chứa hình ảnh từ dataset: chỉ giữ trên máy, không commit, không đính kèm vào issue hay PR. Xem [quyền sử dụng](data/README.md#nguồn-và-quyền-sử-dụng).
 
 Đo tốc độ giải mã (chỉ trên Windows):
@@ -105,7 +111,7 @@ uv run pytest
 - [Giải mã và Manifest frame](docs/technicals/frames.md): file kết quả, mã lỗi, contact sheet, benchmark.
 - [QA thời gian](docs/technicals/temporal.md): quy tắc ghép camera, loại phát hiện, timesync, đứng hình, giới hạn.
 - [QA hình ảnh](docs/technicals/visual.md): điểm từng frame, phát hiện phơi sáng, mờ và che khuất, kết luận từng camera, contact sheet của phát hiện.
-- [Bản phát hành](docs/technicals/release.md): cấu trúc, điều kiện đóng gói, quy tắc tăng phiên bản, giới hạn.
+- [Bản phát hành](docs/technicals/release.md): cấu trúc, điều kiện đóng gói, kiểm tra, quy tắc tăng phiên bản, giới hạn.
 - [So sánh CSV và Parquet](docs/technicals/storage_benchmark.md): cách đo, cách đọc kết quả, giới hạn.
 - [Tập đối chứng và đánh giá](docs/technicals/evaluation.md): cách tạo lỗi, nhãn, quy trình chọn ngưỡng.
 - [Dữ liệu](data/README.md), [đặc tả](docs/spec.md), [thuật ngữ](GLOSSARY.md).

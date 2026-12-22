@@ -20,6 +20,7 @@ from src import freeze, temporal, visual
 from src.check import load_entries, load_frames, read_csv
 from src.frames import COLUMNS as FRAME_COLUMNS
 from src.inventory import file_digest, load_inventory
+from src.release_check import check
 from src.schema import SCHEMA_VERSION, STREAM, arrow_schema, data_dictionary
 from src.smoke import require_tools
 from src.storage_benchmark import benchmark
@@ -504,6 +505,9 @@ def main():
     command.add_argument("version", help="MAJOR.MINOR.PATCH")
     command.add_argument("--inventory", default="data/inventory.csv")
     command.add_argument("--output-dir", type=Path, default="outputs")
+    command = commands.add_parser("check", help="check that a version is intact")
+    command.add_argument("version", help="a version that was built")
+    command.add_argument("--output-dir", type=Path, default="outputs")
     command = commands.add_parser("benchmark", help="compare CSV with Parquet on a version")
     command.add_argument("version", help="a version that was built")
     command.add_argument("--output-dir", type=Path, default="outputs")
@@ -519,6 +523,8 @@ def main():
         build(args.version, args.inventory, args.output_dir)
     elif args.command == "upload":
         upload(args.version, args.endpoint, args.output_dir)
+    elif args.command == "check":
+        check(args.version, args.output_dir)
     else:
         benchmark(args.version, args.output_dir)
 
