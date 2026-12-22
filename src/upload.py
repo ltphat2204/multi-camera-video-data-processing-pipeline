@@ -6,13 +6,12 @@ import re
 import secrets
 import shutil
 import sys
-from pathlib import PureWindowsPath
 
 import pyarrow as pa
 import pyarrow.fs as fs
 import pyarrow.parquet as pq
 
-from src.inventory import file_digest
+from src.inventory import file_digest, in_data_root
 from src.schema import TABLES
 
 KEYS = "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"
@@ -74,8 +73,7 @@ def load_release(version, output_dir):
         videos = {}
         for row in rows:
             uri = row["uri"]
-            parts = PureWindowsPath(uri)  # Knows the absolute forms of both systems
-            if parts.anchor or ".." in parts.parts:
+            if not in_data_root(uri):
                 sys.exit(f"{path}: URI must be relative and inside the data root: {uri}")
             video = uri, row["sha256"]
             if uri in files or videos.setdefault(uri, video) != video:

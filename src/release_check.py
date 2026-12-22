@@ -1,12 +1,12 @@
 import json
 import sys
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 
 import pyarrow as pa
 import pyarrow.compute as pc
 import pyarrow.parquet as pq
 
-from src.inventory import file_digest
+from src.inventory import file_digest, in_data_root
 from src.schema import SCHEMA_VERSION, TABLES, arrow_schema
 
 MANIFEST = "manifest.json"
@@ -149,8 +149,7 @@ def check_videos(tables):
     # A null here is already reported: the schema must have been changed to allow it
     for row in rows.drop_null().to_pylist():
         sample, uri = f"{row['take_id']}/{row['camera_id']}", row["uri"]
-        path = PureWindowsPath(uri)  # Knows the absolute forms of both systems
-        if path.anchor or ".." in path.parts:
+        if not in_data_root(uri):
             yield f"{sample}: URI must be relative and inside the data root: {uri}"
         elif not Path(uri).is_file():
             yield f"{sample}: video is missing: {uri}"

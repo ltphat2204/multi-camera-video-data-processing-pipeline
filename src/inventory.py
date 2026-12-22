@@ -4,7 +4,7 @@ import gzip
 import hashlib
 import json
 import sys
-from pathlib import Path, PurePosixPath
+from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from src.smoke import check_video, load_config, require_tools
 
@@ -120,6 +120,12 @@ def load_inventory(path):
             sys.exit(f"Invalid inventory {path}: duplicate sample {'/'.join(sample)}")
         seen.add(sample)
     return rows
+
+
+def in_data_root(uri):
+    """Say whether a URI is relative and stays inside the data root."""
+    path = PureWindowsPath(uri)  # Knows the absolute forms of both systems
+    return not path.anchor and ".." not in path.parts
 
 
 def find_error(row):

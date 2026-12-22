@@ -7,13 +7,13 @@ import sys
 import tempfile
 from datetime import UTC, datetime
 from importlib.metadata import version as library_version
-from pathlib import Path, PureWindowsPath
+from pathlib import Path
 
 import av
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from src.inventory import file_digest, load_inventory
+from src.inventory import file_digest, in_data_root, load_inventory
 from src.release_check import check
 from src.release_tables import STAGES, TEMPORAL_CONFIG, VISUAL_CONFIG, load_tables
 from src.schema import SCHEMA_VERSION, arrow_schema, data_dictionary
@@ -55,8 +55,7 @@ def committed_head():
 def check_videos(rows):
     for row in rows:
         sample, uri = f"{row['take_id']}/{row['camera_id']}", row["uri"]
-        path = PureWindowsPath(uri)  # Knows the absolute forms of both systems
-        if path.anchor or ".." in path.parts:
+        if not in_data_root(uri):
             sys.exit(f"{sample}: URI must be relative and inside the data root: {uri}")
         try:
             sha256 = file_digest(uri, "sha256")
