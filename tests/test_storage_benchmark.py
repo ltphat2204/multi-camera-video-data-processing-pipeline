@@ -31,6 +31,7 @@ def test_benchmark_measures_every_format_at_both_scales(release_repo):
     assert after == before
     assert sorted((release_repo / "outputs").iterdir()) == sorted([*directories, output])
 
+    assert b"\r" not in output.read_bytes()
     report = json.loads(output.read_bytes())
     assert report["dataset_version"] == "1.0.0"
     assert report["table"] == "frames"

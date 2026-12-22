@@ -166,7 +166,9 @@ def benchmark(version, output_dir):
     output = output_dir / "storage_benchmark.json"
     try:
         output.write_text(
-            json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+            json.dumps(report, indent=2, ensure_ascii=False) + "\n",
+            encoding="utf-8",
+            newline="\n",
         )
     except OSError as error:
         sys.exit(f"Cannot write {output}: {error.strerror}")

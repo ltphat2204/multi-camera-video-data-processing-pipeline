@@ -45,7 +45,7 @@ Mỗi quy mô có `replicated` (có phải dữ liệu nhân bản không), `cop
 ## Khi đọc kết quả
 
 - Không dùng dung lượng của `parquet` ở quy mô nhân bản để dự đoán dataset lớn thật. Các bản sao chỉ khác `take_id`, nên Parquet lưu mỗi giá trị lặp lại một lần trong dictionary và file nhỏ hơn nhiều so với dữ liệu thật cùng số dòng. `parquet_by_take` ít được lợi hơn vì mỗi file có dictionary riêng. Các thời gian đọc cũng chịu ảnh hưởng này.
-- Ở quy mô thật, thời gian chỉ vài mili giây, nên chênh lệch nhỏ không có ý nghĩa.
+- Ở quy mô thật, thời gian đọc rất ngắn, nên chênh lệch nhỏ không có ý nghĩa.
 - Partition giúp bỏ qua file của take khác, nhưng phải liệt kê mọi thư mục và mở nhiều file nhỏ. Nó chỉ có lợi khi phần dữ liệu bỏ qua lớn hơn chi phí đó.
 - `parquet` ghi theo mặc định của PyArrow, tối đa 1.048.576 dòng mỗi row group. Bảng nhỏ hơn mức này chỉ có một row group, nên lọc một take vẫn phải đọc cả file.
 - Kết quả không nói gì về ổ đĩa nguội, ổ đĩa mạng hay object storage.
