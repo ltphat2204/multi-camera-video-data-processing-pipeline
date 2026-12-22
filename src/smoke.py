@@ -12,7 +12,7 @@ import yaml
 
 
 def require_tools():
-    """Print the FFmpeg and FFprobe versions, or exit if either cannot run."""
+    """Print and return the FFmpeg and FFprobe versions, or exit if either cannot run."""
     tools = ["ffmpeg", "ffprobe"]
     missing = [tool for tool in tools if shutil.which(tool) is None]
     if missing:
@@ -21,6 +21,7 @@ def require_tools():
             "Install FFmpeg 8.1 and add its bin directory to PATH."
         )
 
+    versions = {}
     for tool in tools:
         try:
             output = subprocess.run(
@@ -29,7 +30,9 @@ def require_tools():
         except (OSError, subprocess.CalledProcessError) as error:
             sys.exit(f"Cannot run {tool}: {error}")
         # First line: "<tool> version <version> Copyright ..."
-        print(f"{tool}: {output.split()[2]}")
+        versions[tool] = output.split()[2]
+        print(f"{tool}: {versions[tool]}")
+    return versions
 
 
 def load_config(config_path):
