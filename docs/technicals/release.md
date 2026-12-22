@@ -104,6 +104,31 @@ matched = [*one_take, ("status", "=", "matched")]
 pairs = pq.read_table(f"{release}/alignment.parquet", filters=matched)
 ```
 
+## Kiểm tra
+
+Chạy từ thư mục gốc của dữ liệu, vì `uri` tính từ đó:
+
+```
+uv run python -m src.release check 1.0.0
+```
+
+Lệnh nhận `--output-dir`, chỉ đọc bản phát hành và video, không cần inventory hay Git. Các kiểm tra:
+
+| Đối tượng | Kiểm tra |
+| --- | --- |
+| Manifest phát hành | `dataset_version` đúng phiên bản được kiểm tra; `schema_version` đúng phiên bản của code |
+| File | Đủ bốn bảng và data dictionary, không có file lạ; dung lượng và SHA-256 đúng Manifest phát hành |
+| Bảng | Đọc được; số dòng đúng Manifest phát hành; tên, kiểu, thứ tự cột và cột nào được trống đúng khai báo |
+| Khóa | Không trùng. `alignment` có tối đa một dòng cho mỗi frame tham chiếu và camera |
+| Tham chiếu | Mọi `take_id`, `camera_id` có trong `recordings`; frame ở cả hai phía của `alignment` có trong `frames`. Ô trống không tham chiếu gì |
+| Video | `uri` là đường dẫn tương đối, không có `..`; file tồn tại và đúng SHA-256 trong `recordings` |
+
+Lệnh in mọi sai lệch, mỗi sai lệch một dòng, rồi dòng cuối ghi tổng số và trả exit 1; bản phát hành nguyên vẹn thì trả exit 0. Khóa trùng được in một lần cho mỗi giá trị khóa, tham chiếu sai một lần cho mỗi mẫu hoặc frame không tồn tại.
+
+Manifest phát hành thiếu hoặc sai cấu trúc thì lệnh dừng ngay với exit 1. Bảng không đọc được, hoặc cột bị thiếu hay sai kiểu, làm các kiểm tra khóa, tham chiếu và video cần đến nó bị bỏ qua; sửa xong thì chạy lại.
+
+SHA-256 của các bảng nằm ngay trong Manifest phát hành, nên lệnh phát hiện file hỏng hoặc bị sửa nhầm, không phát hiện được người cố ý sửa cả bảng lẫn manifest.
+
 ## Phiên bản
 
 Phiên bản do người phát triển đặt, dạng `MAJOR.MINOR.PATCH`:
@@ -114,7 +139,7 @@ Phiên bản do người phát triển đặt, dạng `MAJOR.MINOR.PATCH`:
 
 `schema_version` là một số riêng, chỉ tăng khi code đọc phải đổi. Phiên bản đã có thì không bao giờ bị ghi đè; muốn sửa thì phát hành phiên bản mới.
 
-## Khi lệnh từ chối
+## Khi `build` từ chối
 
 Lệnh in lý do đầu tiên, trả exit 1 và không để lại thư mục phiên bản khi:
 
