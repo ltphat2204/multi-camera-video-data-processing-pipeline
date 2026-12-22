@@ -287,7 +287,8 @@ def list_events(takes, errors, temporal_report, visual_report):
         ]
         for stage, report in (("temporal", temporal_report), ("visual", visual_report)):
             events += [(stage, *found) for found in report.takes[take_id]["findings"]]
-        for event_id, (stage, named, cells) in enumerate(events, event_id + 1):
+        for stage, named, cells in events:
+            event_id += 1
             rows += [
                 {"event_id": event_id, "take_id": take_id, "camera_id": camera, "stage": stage}
                 | cells
