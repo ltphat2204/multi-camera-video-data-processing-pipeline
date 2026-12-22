@@ -17,6 +17,20 @@ def git(repo, *command):
     )
 
 
+def run_stages(repo, *uris):
+    """List these videos, data/raw/<take>/<camera>.*, and run every stage on them."""
+    lines = ["take_id,camera_id,uri,sha256"]
+    for uri in uris:
+        sha256 = hashlib.sha256((repo / uri).read_bytes()).hexdigest()
+        lines.append(f"{uri.split('/')[2]},{uri.split('/')[3][:5]},{uri},{sha256}")
+    (repo / "data/inventory.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    for stage in ("frames", "temporal", "visual"):
+        command = [sys.executable, "-m", f"src.{stage}", "build"]
+        result = subprocess.run(command, cwd=repo, capture_output=True, text=True)
+        # 1 for a bad sample, but never a message that the stage stopped
+        assert result.returncode in (0, 1) and result.stderr == ""
+
+
 @pytest.fixture(scope="session")
 def built_repo(tmp_path_factory):
     """A committed copy of the code with the outputs of the real stages.
@@ -39,22 +53,13 @@ def built_repo(tmp_path_factory):
     make_video(repo / "data/raw/take_a/cam02.mp4")
     make_video(repo / "data/raw/take_b/cam01.h264")
     (repo / "data/raw/take_b/cam02.mp4").write_text("not a video")
-    lines = ["take_id,camera_id,uri,sha256"]
-    for uri in (
+    run_stages(
+        repo,
         "data/raw/take_a/cam01.mp4",
         "data/raw/take_a/cam02.mp4",
         "data/raw/take_b/cam01.h264",
         "data/raw/take_b/cam02.mp4",
-    ):
-        sha256 = hashlib.sha256((repo / uri).read_bytes()).hexdigest()
-        lines.append(f"{uri.split('/')[2]},{uri.split('/')[3][:5]},{uri},{sha256}")
-    (repo / "data/inventory.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
-
-    for stage in ("frames", "temporal", "visual"):
-        command = [sys.executable, "-m", f"src.{stage}", "build"]
-        result = subprocess.run(command, cwd=repo, capture_output=True, text=True)
-        # 1, for the bad samples, but never a message that the stage stopped
-        assert (result.returncode, result.stderr) == (1, "")
+    )
     return repo
 
 

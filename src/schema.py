@@ -19,6 +19,8 @@ NO_PTS = "Frame thiếu PTS"
 UNSCORED = "Bước chấm hình ảnh không đọc được frame này"
 NO_TEXTURE = f"{UNSCORED}, hoặc video không có texture"
 
+UNMATCHED = "Frame không có đối ứng"
+
 # Every field of a sample in streams.json besides its take and camera
 STREAM = [
     Column("stream_id", pa.int64(), None, "Số thứ tự của stream video trong file", UNREADABLE),
@@ -37,6 +39,23 @@ STREAM = [
     Column("has_b_frames", pa.bool_(), None, "Stream có B-frame", UNREADABLE),
 ]  # fmt: skip
 
+NO_INTERVAL = "Phát hiện của cả video, không có khoảng thời gian"
+EVENT_TYPES = (
+    "Loại phát hiện. `decode`: `unreadable` (không đọc được video), `decode_error` (giải mã lỗi "
+    "hoặc có frame hỏng), `frame_count_mismatch` (số frame khác khai báo), `missing_pts` (có frame "
+    "thiếu PTS). `temporal`: `missing_camera` (không có frame nào dùng được), `frame_gap` (mất "
+    "frame ở giữa), `duplicate_pts` (hai frame cùng PTS), `offset` (lệch không đổi), `drift` (lệch "
+    "tăng hoặc giảm dần), `missing_coverage` (bắt đầu muộn hoặc kết thúc sớm), `freeze` (đứng "
+    "hình). `visual`: `underexposed` (quá tối), `overexposed` (quá sáng), `blur` (mờ), "
+    "`occlusion` (che khuất)"
+)
+EVENT_VALUES = (
+    "`frame_gap`: số frame mất; `freeze`: số frame lặp; `offset`: mili giây, dương là camera muộn; "
+    "`drift`: phần triệu, dương là nhịp frame chậm hơn; `underexposed`, `overexposed`: độ sáng "
+    "tệ nhất, mức xám 0–255; `blur`: điểm nét thấp nhất, lần mức thường; `occlusion`: tỷ lệ ô bị "
+    "che cao nhất, 0–1. Với một cặp camera, giá trị là của camera ở dòng sau so với dòng trước"
+)
+
 TABLES = {
     "recordings": Table(
         "một mẫu trong inventory",
@@ -46,6 +65,8 @@ TABLES = {
             CAMERA,
             Column("uri", pa.string(), None, "Video, tính từ thư mục gốc của dữ liệu", None),
             Column("sha256", pa.string(), None, "SHA-256 của video", None),
+            Column("qa_status", pa.string(), None, "Kết luận QA chung từ giải mã, thời gian và hình ảnh: `fail` (có lỗi chắc chắn), `review` (chỉ có nghi vấn), `pass` (không có phát hiện)", "Có bước không chấm được trọn vẹn và không có lỗi chắc chắn; lý do ở `qa_detail`"),
+            Column("qa_detail", pa.string(), None, "Những bước không chấm được trọn vẹn và lý do; các phát hiện nằm ở bảng `qa_events`", "Mọi bước đã chấm trọn vẹn"),
             *STREAM,
         ],
     ),
@@ -67,6 +88,38 @@ TABLES = {
             Column("mean_abs_diff", pa.float64(), "mức xám 0–255", "Chênh lệch trung bình với frame liền trước", "Frame đầu của mẫu, hoặc bước tìm đứng hình không đọc được frame này"),
         ],
     ),
+    "qa_events": Table(
+        "một phát hiện ở một camera; phát hiện của một cặp camera có hai dòng chung `event_id`",
+        ["event_id", "camera_id"],
+        [
+            Column("event_id", pa.int64(), None, "Số thứ tự của phát hiện trong bản phát hành, từ 1; đếm phát hiện theo giá trị khác nhau của cột này", None),
+            TAKE,
+            CAMERA,
+            Column("stage", pa.string(), None, "Bước ghi nhận: `decode` (giải mã), `temporal` (thời gian), `visual` (hình ảnh)", None),
+            Column("type", pa.string(), None, EVENT_TYPES, None),
+            Column("severity", pa.string(), None, "`error` (lỗi chắc chắn) hoặc `suspicion` (nghi vấn, cần người xem lại)", None),
+            Column("start_s", pa.float64(), "giây", "Đầu khoảng, theo thời điểm trình chiếu", NO_INTERVAL),
+            Column("end_s", pa.float64(), "giây", "Cuối khoảng: thời điểm frame hết lỗi (không thuộc khoảng); với `offset`, `drift`, `missing_camera` là frame cuối; bằng `start_s` với `duplicate_pts`", NO_INTERVAL),
+            Column("value", pa.float64(), "tùy `type`", EVENT_VALUES, "Loại phát hiện không có giá trị"),
+            Column("at", pa.string(), None, "Đầu bị thiếu của `missing_coverage`: `start` hoặc `end`", "Loại phát hiện khác"),
+        ],
+    ),
+    "alignment": Table(
+        "một cặp frame của camera tham chiếu và một camera khác trong take, hoặc một frame không có đối ứng; mỗi frame tham chiếu và camera có tối đa một dòng",
+        [],
+        [
+            TAKE,
+            Column("reference_camera_id", pa.string(), None, "Camera tham chiếu", "Take không có camera nào có thời điểm trình chiếu"),
+            Column("reference_frame_index", pa.int64(), None, "Frame của camera tham chiếu, như `frames.frame_index`", UNMATCHED + " của camera còn lại"),
+            Column("reference_timestamp_s", pa.float64(), "giây", "Thời điểm trình chiếu của frame tham chiếu", f"Không có frame tham chiếu, hoặc {NO_PTS.lower()}"),
+            Column("camera_id", pa.string(), None, "Camera còn lại", None),
+            Column("frame_index", pa.int64(), None, "Frame của camera còn lại, như `frames.frame_index`", UNMATCHED + " của camera tham chiếu"),
+            Column("timestamp_s", pa.float64(), "giây", "Thời điểm trình chiếu của frame ở camera còn lại", f"Không có frame ở camera còn lại, hoặc {NO_PTS.lower()}"),
+            Column("delta_s", pa.float64(), "giây", "`timestamp_s` trừ `reference_timestamp_s`", UNMATCHED),
+            Column("capture_delta_s", pa.float64(), "giây", "Chênh lệch thời điểm ghi giữa hai frame theo ước lượng của nguồn; dương là camera còn lại ghi muộn hơn", f"{UNMATCHED}, hoặc nguồn không có đủ dữ liệu thời điểm ghi"),
+            Column("status", pa.string(), None, "`matched` (có đối ứng) hoặc `unmatched`", None),
+        ],
+    ),
 }  # fmt: skip
 
 
@@ -86,7 +139,7 @@ def data_dictionary():
         "Giá trị trống luôn là null.",
     ]
     for name, table in TABLES.items():
-        key = ", ".join(f"`{column}`" for column in table.key)
+        key = ", ".join(f"`{column}`" for column in table.key) or "không có"
         lines += ["", f"## `{name}`", "", f"Mỗi dòng là {table.row}. Khóa: {key}.", ""]
         lines += ["| Cột | Kiểu | Đơn vị | Ý nghĩa | Khi trống |", "| --- | --- | --- | --- | --- |"]
         lines += [

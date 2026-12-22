@@ -9,7 +9,8 @@ import sys
 import pyarrow as pa
 import pyarrow.parquet as pq
 import pytest
-from conftest import git
+from conftest import git, run_stages
+from test_frames import ROOT, make_video
 
 STREAM = [
     "stream_id", "container", "codec", "profile", "pixel_format", "width", "height",
@@ -17,6 +18,8 @@ STREAM = [
     "declared_frames", "has_b_frames",
 ]  # fmt: skip
 SCORES = ["brightness", "black_ratio", "clipped_ratio", "sharpness", "occlusion"]
+
+TABLES = ["recordings", "frames", "qa_events", "alignment"]
 
 
 def run_release(repo, *arguments):
@@ -69,7 +72,8 @@ def test_release_has_every_sample_and_frame_of_the_real_stages(release_repo):
 
     assert result.returncode == 0, result.stderr
     assert sorted(path.name for path in release_dir(release_repo, "1.0.0").iterdir()) == [
-        "data_dictionary.md", "frames.parquet", "manifest.json", "recordings.parquet",
+        "alignment.parquet", "data_dictionary.md", "frames.parquet", "manifest.json",
+        "qa_events.parquet", "recordings.parquet",
     ]  # fmt: skip
     assert [path.name for path in (release_repo / "outputs/releases").iterdir()] == ["1.0.0"]
     with open(release_repo / "data/inventory.csv", encoding="utf-8", newline="") as file:
@@ -126,11 +130,15 @@ def test_manifest_describes_the_release_and_its_origin(release_repo):
     } | {name: digest(release_repo / "outputs" / name) for name in outputs}
     assert {"python", "pyarrow", "av", "ffmpeg", "ffprobe"} <= manifest["versions"].keys()
     release = release_dir(release_repo, "1.0.0")
-    rows = {"recordings.parquet": {"rows": 4}, "frames.parquet": {"rows": 30}}
+    # Both cameras of take_b failed to decode, and neither has a time; take_a has no finding
+    rows = {"recordings": 4, "frames": 30, "qa_events": 4, "alignment": 20}
     assert manifest["files"] == {
-        name: rows.get(name, {})
+        name: count
         | {"bytes": (release / name).stat().st_size, "sha256": digest(release / name)}
-        for name in ("recordings.parquet", "frames.parquet", "data_dictionary.md")
+        for name, count in [
+            *((f"{table}.parquet", {"rows": rows[table]}) for table in TABLES),
+            ("data_dictionary.md", {}),
+        ]
     }
 
 
@@ -139,8 +147,8 @@ def test_data_dictionary_describes_every_column(release_repo):
 
     path = release_dir(release_repo, "1.0.0") / "data_dictionary.md"
     sections = path.read_text(encoding="utf-8").split("\n## ")[1:]
-    assert [section.split("\n")[0] for section in sections] == ["`recordings`", "`frames`"]
-    for name, section in zip(("recordings", "frames"), sections):
+    assert [section.split("\n")[0] for section in sections] == [f"`{name}`" for name in TABLES]
+    for name, section in zip(TABLES, sections):
         lines = re.findall(r"^\| `.*\|$", section, re.MULTILINE)
         cells = [[cell.strip() for cell in line.strip("|").split("|")] for line in lines]
         schema = read_table(release_repo, name).schema
@@ -154,7 +162,7 @@ def test_same_inputs_give_the_same_bytes(release_repo):
         assert run_release(release_repo, "build", version).returncode == 0
 
     first, second = (release_dir(release_repo, v) for v in ("1.0.0", "1.0.1"))
-    for name in ("recordings.parquet", "frames.parquet", "data_dictionary.md"):
+    for name in (*(f"{table}.parquet" for table in TABLES), "data_dictionary.md"):
         assert (first / name).read_bytes() == (second / name).read_bytes()
 
 
@@ -207,6 +215,199 @@ def test_config_rewritten_with_the_same_values_is_accepted(release_repo):
     result = run_release(release_repo, "build", "1.0.0")
 
     assert result.returncode == 0, result.stderr
+
+
+def verdicts(repo):
+    return {
+        (row["take_id"], row["camera_id"]): (row["qa_status"], row["qa_detail"])
+        for row in read_table(repo, "recordings").to_pylist()
+    }
+
+
+def add_finding(repo, stage, **cells):
+    """Add a finding to take_a, and the verdict the visual stage gives with it."""
+    finding = {"camera_id": "cam01", "type": "blur", "severity": "suspicion"}
+    finding |= {"start_s": 0.2, "end_s": 0.5, "value": 0.05} | cells
+
+    def change(report):
+        report["takes"][0]["findings"].append(finding)
+        if stage == "visual":
+            verdict = "fail" if finding["severity"] == "error" else "review"
+            report["takes"][0]["cameras"][0]["verdict"] = verdict
+
+    edit_json(repo / f"outputs/{stage}_report.json", change)
+
+
+def mark(repo, stage, take=0, **cells):
+    edit_json(
+        repo / f"outputs/{stage}_report.json",
+        lambda report: report["takes"][take]["cameras"][0].update(cells),
+    )
+
+
+def test_verdicts_of_the_real_stages(release_repo):
+    make_video(release_repo / "data/raw/take_b/cam01.mp4")
+    make_video(release_repo / "data/raw/take_b/cam03.mp4", "-t", "0.5")
+    (release_repo / "data/raw/take_c").mkdir()
+    make_video(release_repo / "data/raw/take_c/cam01.mp4")
+    run_stages(
+        release_repo,
+        "data/raw/take_a/cam01.mp4",
+        "data/raw/take_a/cam02.mp4",
+        "data/raw/take_b/cam01.mp4",
+        "data/raw/take_b/cam02.mp4",
+        "data/raw/take_b/cam03.mp4",
+        "data/raw/take_c/cam01.mp4",
+    )
+
+    result = run_release(release_repo, "build", "1.0.0")
+
+    assert result.returncode == 0, result.stderr
+    found = verdicts(release_repo)
+    assert {sample: status for sample, (status, _) in found.items()} == {
+        ("take_a", "cam01"): "pass",
+        ("take_a", "cam02"): "pass",
+        ("take_b", "cam01"): "fail",  # Through the pair: cam03 ends early
+        ("take_b", "cam02"): "fail",
+        ("take_b", "cam03"): "fail",
+        ("take_c", "cam01"): None,
+    }
+    assert found["take_a", "cam01"][1] is None
+    assert "hai camera" in found["take_c", "cam01"][1]
+    assert "unreadable" in found["take_b", "cam02"][1]
+    events = read_table(release_repo, "qa_events").to_pylist()
+    decode, missing, *pair = events
+    assert decode == {
+        "event_id": 1, "take_id": "take_b", "camera_id": "cam02", "stage": "decode",
+        "type": "unreadable", "severity": "error",
+        "start_s": None, "end_s": None, "value": None, "at": None,
+    }  # fmt: skip
+    assert (missing["event_id"], missing["type"]) == (2, "missing_camera")
+    assert [(row["event_id"], row["camera_id"]) for row in pair] == [(3, "cam01"), (3, "cam03")]
+    assert {(row["stage"], row["type"], row["at"]) for row in pair} == {
+        ("temporal", "missing_coverage", "end")
+    }
+    assert {(row["start_s"], row["end_s"]) for row in pair} == {(0.5, 1.0)}
+
+
+def test_suspicion_gives_review_to_its_camera_only(release_repo):
+    add_finding(release_repo, "visual")
+
+    assert run_release(release_repo, "build", "1.0.0").returncode == 0
+
+    found = verdicts(release_repo)
+    assert found["take_a", "cam01"] == ("review", None)
+    assert found["take_a", "cam02"] == ("pass", None)
+    event = read_table(release_repo, "qa_events").to_pylist()[0]
+    assert event == {
+        "event_id": 1, "take_id": "take_a", "camera_id": "cam01", "stage": "visual",
+        "type": "blur", "severity": "suspicion",
+        "start_s": 0.2, "end_s": 0.5, "value": 0.05, "at": None,
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize("severity, status", [("error", "fail"), ("suspicion", "review")])
+def test_finding_of_a_pair_counts_for_both_cameras(release_repo, severity, status):
+    pair = {"camera_id": None, "cameras": ["cam01", "cam02"], "severity": severity}
+    add_finding(release_repo, "temporal", **pair)
+
+    assert run_release(release_repo, "build", "1.0.0").returncode == 0
+
+    found = verdicts(release_repo)
+    assert found["take_a", "cam01"] == found["take_a", "cam02"] == (status, None)
+    events = read_table(release_repo, "qa_events").to_pylist()[:2]
+    assert [(row["event_id"], row["camera_id"]) for row in events] == [(1, "cam01"), (1, "cam02")]
+
+
+@pytest.mark.parametrize(
+    "stage, cells, status, reason",
+    [
+        ("temporal", {"decode_error": "Decoded 9 of 10"}, None, "Decoded 9 of 10"),
+        ("visual", {"decode_error": "Decoded 9 of 10", "verdict": None}, None, "Decoded 9 of 10"),
+        ("visual", {"texture_error": "No texture", "verdict": None}, None, "texture"),
+        ("visual", {"sheet_error": "Cannot decode again"}, "pass", None),
+    ],
+)
+def test_incomplete_step_leaves_no_verdict(release_repo, stage, cells, status, reason):
+    mark(release_repo, stage, **cells)
+
+    assert run_release(release_repo, "build", "1.0.0").returncode == 0
+
+    found, detail = verdicts(release_repo)["take_a", "cam01"]
+    assert found == status
+    assert detail is None if reason is None else reason in detail
+    assert verdicts(release_repo)["take_a", "cam02"] == ("pass", None)
+
+
+def test_suspicion_does_not_hide_an_incomplete_step_but_an_error_does(release_repo):
+    mark(release_repo, "temporal", decode_error="Decoded 9 of 10")
+    add_finding(release_repo, "visual")
+    assert run_release(release_repo, "build", "1.0.0").returncode == 0
+    status, detail = verdicts(release_repo)["take_a", "cam01"]
+    assert status is None and "Decoded 9 of 10" in detail
+
+    add_finding(release_repo, "visual", severity="error")
+    assert run_release(release_repo, "build", "1.0.1").returncode == 0
+    recordings = read_table(release_repo, "recordings", "1.0.1").to_pylist()
+    assert recordings[0]["qa_status"] == "fail"
+    assert "Decoded 9 of 10" in recordings[0]["qa_detail"]
+
+
+def test_alignment_keeps_every_row_of_the_temporal_stage(release_repo):
+    make_video(release_repo / "data/raw/take_a/cam02.mp4", "-y", "-vf", "setpts=PTS+0.2/TB")
+    run_stages(
+        release_repo,
+        "data/raw/take_a/cam01.mp4",
+        "data/raw/take_a/cam02.mp4",
+        "data/raw/take_b/cam01.h264",
+        "data/raw/take_b/cam02.mp4",
+    )
+
+    result = run_release(release_repo, "build", "1.0.0")
+
+    assert result.returncode == 0, result.stderr
+    path = release_repo / "outputs/alignment.csv"
+    with open(path, encoding="utf-8", newline="") as file:
+        expected = list(csv.DictReader(file))
+    rows = read_table(release_repo, "alignment").to_pylist()
+    assert [
+        {name: "" if value is None else str(value) for name, value in row.items()} for row in rows
+    ] == expected
+    # Frames of either side without a counterpart, and a take without a reference camera
+    unmatched = [row for row in rows if row["status"] == "unmatched"]
+    assert any(row["take_id"] == "take_a" and row["frame_index"] is None for row in unmatched)
+    assert any(row["take_id"] == "take_a" and row["frame_index"] is not None for row in unmatched)
+    assert any(row["reference_camera_id"] is None for row in unmatched)
+
+
+def test_documented_queries_work_with_pyarrow_alone(release_repo, monkeypatch):
+    mark(release_repo, "temporal", decode_error="Decoded 9 of 10")
+    pair = {"camera_id": None, "cameras": ["cam01", "cam02"]}
+    add_finding(release_repo, "temporal", type="offset", **pair)
+    assert run_release(release_repo, "build", "1.0.0").returncode == 0
+    text = (ROOT / "docs/technicals/release.md").read_text(encoding="utf-8")
+    [code] = re.findall(r"```python\n(.*?)```", text, re.DOTALL)
+    assert "src" not in code
+    monkeypatch.chdir(release_repo)
+
+    found = {}
+    exec(code, found)
+
+    samples = {
+        name: [(row["take_id"], row["camera_id"]) for row in found[name].to_pylist()]
+        for name in ("take", "usable", "unjudged")
+    }
+    assert samples == {
+        "take": [("take_a", "cam01"), ("take_a", "cam02")],
+        "usable": [("take_a", "cam02")],
+        "unjudged": [("take_a", "cam01")],
+    }
+    assert found["frames"].column_names == ["frame_index", "timestamp_s", "sharpness"]
+    assert len(found["frames"]) == 10
+    assert found["events"].column("type").to_pylist() == ["offset"]
+    assert found["event_count"] == 5  # The pair once, and four of take_b
+    assert found["usable_frames"].num_rows == 10
+    assert len(found["pairs"]) == 10
 
 
 def set_threshold(repo, name, line):
@@ -333,6 +534,106 @@ BAD_INPUTS = {
         "visual_scores.csv is older",
     ),
     "newer timesync": (add_timesync, "alignment.csv is older"),
+    "alignment without a column": (
+        lambda repo: edit(repo / "outputs/alignment.csv", "delta_s", "delta"),
+        "alignment.csv",
+    ),
+    "alignment row missing": (
+        lambda repo: drop_last_line(repo / "outputs/alignment.csv"),
+        "alignment.csv",
+    ),
+    "alignment row twice": (
+        lambda repo: edit_alignment(repo, lambda line: f"{line}\n{line}"),
+        "alignment.csv",
+    ),
+    "alignment of another take": (
+        lambda repo: edit_alignment(repo, lambda line: line.replace("take_a", "take_x")),
+        "take_x/cam02",
+    ),
+    "alignment of another camera": (
+        lambda repo: edit_alignment(repo, lambda line: line.replace("cam02", "cam09")),
+        "take_a/cam09",
+    ),
+    "alignment with another reference": (
+        lambda repo: edit_alignment(repo, lambda line: line.replace("cam01", "cam09")),
+        "alignment.csv",
+    ),
+    "alignment of another frame": (
+        lambda repo: edit_alignment(repo, lambda line: line.replace("cam02,0,", "cam02,99,")),
+        "alignment.csv",
+    ),
+    "alignment of another reference frame": (
+        lambda repo: edit_alignment(repo, lambda line: line.replace("cam01,0,", "cam01,99,")),
+        "alignment.csv",
+    ),
+    "alignment with another status": (
+        lambda repo: edit_alignment(repo, lambda line: line.replace("matched", "unmatched")),
+        "alignment.csv",
+    ),
+    "alignment with text for a number": (
+        lambda repo: edit_alignment(repo, lambda line: line.replace("cam02,0,0.0,", "cam02,0,x,")),
+        "alignment.csv",
+    ),
+    "finding of another camera": (
+        lambda repo: add_finding(repo, "temporal", camera_id="cam09"),
+        "cam09",
+    ),
+    "finding of a pair with another camera": (
+        lambda repo: add_finding(repo, "temporal", camera_id=None, cameras=["cam01", "cam09"]),
+        "cam09",
+    ),
+    "finding of one camera as a pair": (
+        lambda repo: add_finding(repo, "temporal", camera_id=None, cameras=["cam01", "cam01"]),
+        "temporal_report.json",
+    ),
+    "finding without a camera": (
+        lambda repo: add_finding(repo, "temporal", camera_id=None),
+        "temporal_report.json",
+    ),
+    "finding of another severity": (
+        lambda repo: add_finding(repo, "temporal", severity="warning"),
+        "temporal_report.json",
+    ),
+    "finding with text for a time": (
+        lambda repo: add_finding(repo, "visual", start_s="0.2"),
+        "visual_report.json",
+    ),
+    "finding that ends before it starts": (
+        lambda repo: add_finding(repo, "temporal", start_s=0.6),
+        "temporal_report.json",
+    ),
+    "finding with an infinite value": (
+        lambda repo: add_finding(repo, "temporal", value=float("inf")),
+        "temporal_report.json",
+    ),
+    "report without findings": (
+        lambda repo: edit_json(repo / "outputs/visual_report.json", lambda r: r["takes"][0].pop("findings")),
+        "visual_report.json",
+    ),
+    "report of another take": (
+        lambda repo: edit_json(
+            repo / "outputs/temporal_report.json",
+            lambda r: r["takes"].append({"take_id": "take_x", "cameras": [], "findings": []}),
+        ),
+        "take_x",
+    ),
+    "report without the timing limit": (
+        lambda repo: edit_json(repo / "outputs/temporal_report.json", lambda r: r["takes"][1].pop("timing_limit")),
+        "temporal_report.json",
+    ),
+    "empty decode error": (
+        lambda repo: mark(repo, "temporal", decode_error=None),
+        "temporal_report.json",
+    ),
+    # Without its finding, the camera would pass
+    "verdict without its reason": (
+        lambda repo: mark(repo, "visual", verdict=None),
+        "visual_report.json",
+    ),
+    "decode error without a reason": (
+        lambda repo: edit_json(repo / "outputs/frames_report.json", lambda r: r["errors"][0].pop("reason")),
+        "frames_report.json",
+    ),
 } | {
     f"missing {name}": (lambda repo, name=name: (repo / "outputs" / name).unlink(), name)
     for name in (
@@ -340,6 +641,14 @@ BAD_INPUTS = {
         "temporal_report.json", "frame_diffs.csv", "visual_scores.csv", "visual_report.json",
     )
 }  # fmt: skip
+
+
+def edit_alignment(repo, change):
+    """Change the first row, the pair of the first frames of take_a."""
+    path = repo / "outputs/alignment.csv"
+    line = path.read_text(encoding="utf-8").splitlines()[1]
+    assert change(line) != line
+    edit(path, line, change(line))
 
 
 def drop_clean_score(repo):

@@ -239,6 +239,13 @@ def add_capture_delta(rows, report, cameras, timesync):
         summary["capture_limit"] = limits.get(camera) or limits.get(reference)
 
 
+def timing_limit(count):
+    """Say what comparing this many cameras with a time cannot tell, or None."""
+    if count < 2:
+        return "fewer_than_two_cameras"
+    return "two_cameras" if count == 2 else None
+
+
 def compare_take(take_id, cameras):
     """Return the alignment rows and the report of one take.
 
@@ -327,11 +334,7 @@ def compare_take(take_id, cameras):
         "take_id": take_id,
         "reference_camera_id": reference,
         "tolerance_s": float(tolerance),
-        "timing_limit": "fewer_than_two_cameras"
-        if len(spans) < 2
-        else "two_cameras"
-        if len(spans) == 2
-        else None,
+        "timing_limit": timing_limit(len(spans)),
         "cameras": summaries,
         "findings": findings,
     }

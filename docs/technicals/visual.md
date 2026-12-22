@@ -1,6 +1,6 @@
 # QA hình ảnh
 
-Chấm điểm từng frame của mọi mẫu trong inventory, gộp thành phát hiện theo khoảng thời gian và đưa ra kết luận cho từng camera:
+Chấm điểm từng frame của mọi mẫu trong inventory, gộp thành phát hiện theo khoảng thời gian và đưa ra kết luận hình ảnh cho từng camera:
 
 ```
 uv run python -m src.visual build
@@ -61,6 +61,8 @@ Các trường hợp khác là mức `suspicion`. Các ngưỡng trong `configs/
 | `review` | Chỉ có nghi vấn |
 | `pass` | Không có phát hiện |
 | `null` | Mẫu không chấm được trọn vẹn hoặc không có texture, và không có phát hiện mức `error` |
+
+`verdict` chỉ xét hình ảnh, nên camera `pass` ở đây vẫn có thể lỗi giải mã hoặc lỗi thời gian. Kết luận QA chung của camera là `qa_status` trong [bản phát hành](release.md#kết-luận-qa).
 
 Mẫu không chấm được trọn vẹn khi không có frame trong Manifest frame, có trong `errors` của `frames_report.json` (kể cả frame hỏng mà decoder vẫn trả về), hoặc lần giải mã này lỗi hay cho số frame khác Manifest frame. Phần đọc được vẫn được chấm.
 

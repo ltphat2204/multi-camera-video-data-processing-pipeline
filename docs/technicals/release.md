@@ -12,12 +12,14 @@ Lệnh nhận `--inventory` và `--output-dir` như các lệnh trên, đọc k�
 
 | File | Nội dung |
 | --- | --- |
-| `recordings.parquet` | Một dòng mỗi mẫu: `uri`, SHA-256 và thông số stream. Mẫu đúng checksum nhưng không đọc được có thông số stream là null |
+| `recordings.parquet` | Một dòng mỗi mẫu: `uri`, SHA-256, Kết luận QA (`qa_status`, `qa_detail`) và thông số stream. Mẫu đúng checksum nhưng không đọc được có thông số stream là null |
 | `frames.parquet` | Một dòng mỗi frame trong Manifest frame, kèm điểm hình ảnh và độ khác frame trước |
+| `qa_events.parquet` | Một dòng mỗi phát hiện ở một camera, từ giải mã, thời gian và hình ảnh |
+| `alignment.parquet` | Mọi dòng của [bảng ghép camera](temporal.md), gồm cả frame không có đối ứng |
 | `data_dictionary.md` | Kiểu, đơn vị, ý nghĩa của từng cột và của giá trị trống |
 | `manifest.json` | Manifest phát hành |
 
-Các bảng nén zstd, không chia partition. Dòng theo thứ tự inventory, rồi `frame_index`. Giá trị trống luôn là null, không phải 0 hay chuỗi rỗng.
+Các bảng nén zstd, không chia partition. Dòng của `recordings` và `frames` theo thứ tự inventory, rồi `frame_index`; `qa_events` theo `event_id`; `alignment` giữ thứ tự của `alignment.csv`. Giá trị trống luôn là null, không phải 0 hay chuỗi rỗng.
 
 `uri` là đường dẫn tương đối tính từ thư mục gốc của dữ liệu, tức thư mục chạy lệnh. Video không được sao chép vào bản phát hành.
 
@@ -35,6 +37,72 @@ Schema được khai báo một lần trong [`src/schema.py`](../../src/schema.p
 | `configs`, `inputs` | SHA-256 của các cấu hình, inventory và từng file kết quả |
 | `versions` | Phiên bản Python, thư viện, FFmpeg và FFprobe; `av_ffmpeg` là FFmpeg đi kèm PyAV |
 | `files` | Dung lượng (`bytes`) và `sha256` của từng bảng và data dictionary; bảng có thêm số dòng (`rows`) |
+
+## Kết luận QA
+
+`qa_status` lấy kết quả xấu nhất của giải mã, thời gian và hình ảnh. `verdict` trong báo cáo của [QA hình ảnh](visual.md) chỉ xét hình ảnh, nên có thể khác.
+
+| `qa_status` | Điều kiện |
+| --- | --- |
+| `fail` | Có lỗi giải mã trong `frames_report.json`, hoặc phát hiện mức `error` |
+| null | Không có lỗi chắc chắn, nhưng có bước không chấm được trọn vẹn |
+| `review` | Mọi bước chấm trọn vẹn, chỉ có nghi vấn |
+| `pass` | Mọi bước chấm trọn vẹn và không có phát hiện |
+
+`qa_detail` nêu từng bước không chấm được trọn vẹn và lý do, kể cả khi camera đã `fail`; null khi không có bước nào như vậy. Các trường hợp:
+
+- Take có ít hơn hai camera có thời điểm trình chiếu, nên không so được thời gian.
+- Bước tìm đứng hình hoặc bước chấm hình ảnh không giải mã được trọn vẹn video.
+- Video không có texture, nên không chấm được mờ và che khuất.
+
+Take có đúng hai camera vẫn được coi là chấm trọn vẹn; phát hiện khi đó thuộc về cả cặp. Lỗi khi vẽ contact sheet và việc thiếu thời điểm ghi không ảnh hưởng kết luận.
+
+Trong `qa_events`, phát hiện của một cặp camera có hai dòng chung `event_id` và được tính cho cả hai camera. Muốn đếm phát hiện thì đếm số `event_id` khác nhau. `event_id` giống nhau giữa các lần đóng gói cùng đầu vào, nhưng có thể đổi khi đầu vào đổi. Ý nghĩa của từng `type` và đơn vị của `value` nằm trong data dictionary; cách phát hiện ở [QA thời gian](temporal.md) và [QA hình ảnh](visual.md).
+
+## Truy vấn
+
+Chỉ cần PyArrow. Ví dụ dùng take `take_a` và camera `cam01`:
+
+```python
+import pyarrow.compute as pc
+import pyarrow.parquet as pq
+
+release = "outputs/releases/1.0.0"
+one_take = [("take_id", "=", "take_a")]
+one_camera = [*one_take, ("camera_id", "=", "cam01")]
+
+# Các mẫu của một take
+take = pq.read_table(f"{release}/recordings.parquet", filters=one_take)
+
+# Các frame của một camera, chỉ đọc những cột cần dùng
+columns = ["frame_index", "timestamp_s", "sharpness"]
+frames = pq.read_table(f"{release}/frames.parquet", columns=columns, filters=one_camera)
+
+# Mẫu theo Kết luận QA; muốn chặt hơn thì chỉ lấy "pass"
+usable = [("qa_status", "in", ["pass", "review"])]
+usable = pq.read_table(f"{release}/recordings.parquet", filters=usable)
+
+# Mẫu không có kết luận: phép so sánh với null không khớp dòng nào, nên phải dùng is_null
+unjudged = pc.field("qa_status").is_null()
+unjudged = pq.read_table(f"{release}/recordings.parquet", filters=unjudged)
+print(unjudged.select(["take_id", "camera_id", "qa_detail"]).to_pylist())
+
+# Các frame của những mẫu dùng được; phép join không giữ thứ tự dòng
+key = ["take_id", "camera_id"]
+usable_frames = pq.read_table(f"{release}/frames.parquet")
+usable_frames = usable_frames.join(usable.select(key), key, join_type="inner")
+
+# Phát hiện ở một camera, gồm cả phát hiện của cặp
+events = pq.read_table(f"{release}/qa_events.parquet", filters=one_camera)
+
+# Số phát hiện, mỗi phát hiện của cặp chỉ đếm một lần
+event_ids = pq.read_table(f"{release}/qa_events.parquet", columns=["event_id"])
+event_count = pc.count_distinct(event_ids["event_id"]).as_py()
+
+# Các frame có đối ứng giữa camera tham chiếu và camera còn lại
+matched = [*one_take, ("status", "=", "matched")]
+pairs = pq.read_table(f"{release}/alignment.parquet", filters=matched)
+```
 
 ## Phiên bản
 
@@ -54,7 +122,7 @@ Lệnh in lý do đầu tiên, trả exit 1 và không để lại thư mục ph
 - `src/` hoặc `configs/` có thay đổi chưa commit, kể cả file mới.
 - `uri` là đường dẫn tuyệt đối hoặc có `..`; video thiếu hoặc sai SHA-256.
 - Ngưỡng trong báo cáo QA khác `configs/temporal.yaml` hoặc `configs/visual.yaml`. Lệnh so giá trị, nên checkout lại file cấu hình không ảnh hưởng.
-- File kết quả thiếu, sai cấu trúc, không khớp inventory hoặc Manifest frame. Bước nào ghi `decode_error` cho mẫu thì được có ít dòng hơn Manifest frame; các cột của bước đó là null ở những frame còn lại.
+- File kết quả thiếu, sai cấu trúc, không khớp inventory hoặc Manifest frame, kể cả bảng ghép và phát hiện nhắc đến take, camera hoặc frame không có thật. `verdict` trong báo cáo hình ảnh phải khớp với phát hiện và lỗi của camera. Bước nào ghi `decode_error` cho mẫu thì được có ít dòng hơn Manifest frame; các cột của bước đó là null ở những frame còn lại.
 - File kết quả cũ hơn đầu vào của nó, theo thời điểm sửa file:
 
 | Bước | Đầu vào |

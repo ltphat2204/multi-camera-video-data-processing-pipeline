@@ -6,6 +6,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from collections import namedtuple
 from datetime import UTC, datetime
 from fractions import Fraction
 from importlib.metadata import version as library_version
@@ -15,7 +16,7 @@ import av
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from src import freeze, visual
+from src import freeze, temporal, visual
 from src.check import load_entries, load_frames, read_csv
 from src.frames import COLUMNS as FRAME_COLUMNS
 from src.inventory import file_digest, load_inventory
@@ -38,6 +39,8 @@ STAGES = [
 ]
 # Columns shared by the CSV files with one row per frame
 FRAME_KEY = ["take_id", "camera_id", "frame_index", "timestamp_s"]
+# cameras: the entry of each sample; takes: the entry of each take, its findings parsed
+Report = namedtuple("Report", "cameras takes")
 
 
 def git(*command):
@@ -125,25 +128,83 @@ def load_measures(path, columns, optional):
     return samples
 
 
-def load_report(path, thresholds):
-    """Return the camera entries of a QA report made with these thresholds."""
-    cameras = {}
+def load_alignment(path):
+    """Return the parsed rows of the alignment table, in file order."""
+
+    def parse(row):
+        row = {name: cell or None for name, cell in row.items()}
+        for name in ("reference_frame_index", "frame_index"):
+            row[name] = None if row[name] is None else int(row[name])
+        for name in ("reference_timestamp_s", "timestamp_s", "delta_s", "capture_delta_s"):
+            row[name] = None if row[name] is None else number(row[name])
+        given = [row["reference_frame_index"] is not None, row["frame_index"] is not None]
+        if not any(given) or row["status"] != ("matched" if all(given) else "unmatched"):
+            raise ValueError("status does not match the frames")
+        if (row["delta_s"] is not None) != all(given):
+            raise ValueError("delta_s does not match the status")
+        if row["capture_delta_s"] is not None and not all(given):
+            raise ValueError("capture_delta_s without a pair")
+        return row
+
+    return read_csv(path, temporal.COLUMNS, parse)
+
+
+def parse_finding(finding, cameras):
+    """Return the cameras a finding counts for and its cells in qa_events."""
+    camera = finding["camera_id"]
+    named = finding["cameras"] if camera is None else [camera]
+    if camera is None and (len(named) != 2 or named[0] == named[1]):
+        raise ValueError(f"not a pair of cameras: {named}")
+    for name in named:
+        if name not in cameras:
+            raise ValueError(f"unknown camera {name} in a finding")
+    cells = {name: finding[name] for name in ("type", "severity", "start_s", "end_s", "value")}
+    cells["at"] = finding.get("at")
+    start, end = times = finding["start_s"], finding["end_s"]
+    if (
+        not (cells["type"] and isinstance(cells["type"], str))
+        or cells["severity"] not in ("error", "suspicion")
+        or cells["at"] not in (None, "start", "end")
+        or any(
+            type(value) not in (int, float) or not math.isfinite(value)
+            for value in (*times, finding["value"])
+            if value is not None
+        )
+        or (start is None) != (end is None)
+        or (start is not None and start > end)
+    ):
+        raise ValueError(f"malformed finding {finding}")
+    return named, cells
+
+
+def load_report(path, thresholds, inventory):
+    """Return a QA report made with these thresholds; inventory lists the cameras of each take."""
+    cameras, takes = {}, {}
     try:
         report = json.loads(path.read_bytes())
         used = report["thresholds"]
         for take in report["takes"]:
+            take_id = take["take_id"]
+            if take_id not in inventory or take_id in takes:
+                raise ValueError(f"unknown or duplicate take {take_id}")
+            findings = [parse_finding(found, inventory[take_id]) for found in take["findings"]]
+            takes[take_id] = take | {"findings": findings}
             for camera in take["cameras"]:
-                sample = take["take_id"], camera["camera_id"]
+                sample = take_id, camera["camera_id"]
                 if sample in cameras:
                     raise ValueError(f"duplicate sample {sample}")
+                for name in ("decode_error", "texture_error"):
+                    # Without its reason, an incomplete step could go unnoticed
+                    if name in camera and not (camera[name] and isinstance(camera[name], str)):
+                        raise ValueError(f"empty {name} of {sample}")
                 cameras[sample] = camera
     except OSError as error:
         sys.exit(f"Cannot read {path}: {error.strerror}")
-    except (ValueError, TypeError, KeyError) as error:
+    except (ValueError, TypeError, KeyError, OverflowError) as error:
         sys.exit(f"Invalid {path}: {error!r}")
     if used != thresholds:
         sys.exit(f"{path} was made with {used}, but the config has {thresholds}")
-    return cameras
+    return Report(cameras, takes)
 
 
 def parse_frames(path, samples):
@@ -168,9 +229,99 @@ def parse_frames(path, samples):
     return parsed
 
 
+def check_alignment(paths, alignment, report, takes, frames):
+    """Exit unless every frame has its rows, as temporal build writes them."""
+    aligned = {}
+    for row in alignment:
+        aligned.setdefault((row["take_id"], row["camera_id"]), []).append(row)
+    for take_id, cameras in takes.items():
+        times = {
+            camera: [
+                (frame["frame_index"], frame["timestamp_s"])
+                for frame in frames.get((take_id, camera), [])
+            ]
+            for camera in cameras
+        }
+        timed = [
+            camera for camera in cameras if any(time is not None for _, time in times[camera])
+        ]
+        reference = timed[0] if timed else None
+        expected = {
+            "reference_camera_id": reference,
+            "timing_limit": temporal.timing_limit(len(timed)),
+        }
+        for name, value in expected.items():
+            if report.takes[take_id].get(name, "") != value:
+                sys.exit(f"{paths['temporal_report.json']}: {name} of {take_id} must be {value}")
+        for camera in cameras:
+            rows = aligned.get((take_id, camera), [])
+            other = camera != reference
+            matches = all(row["reference_camera_id"] == reference for row in rows)
+            for prefix, wanted in (
+                ("reference_", times.get(reference, []) if other else []),
+                ("", times[camera] if other else []),
+            ):
+                index, time = f"{prefix}frame_index", f"{prefix}timestamp_s"
+                given = [
+                    (row[index], row[time])
+                    for row in rows
+                    if row[index] is not None or row[time] is not None
+                ]
+                # The length shows a repeated frame, which the dict would hide
+                matches &= len(given) == len(wanted) and dict(given) == dict(wanted)
+            if not matches:
+                sys.exit(
+                    f"{paths['alignment.csv']} does not match the frame manifest "
+                    f"in {take_id}/{camera}"
+                )
+
+
+def list_events(takes, errors, temporal_report, visual_report):
+    """Return the qa_events rows: by take, then stage, then the order of its report."""
+    rows, event_id = [], 0
+    for take_id, cameras in takes.items():
+        events = [
+            ("decode", [camera], {"type": errors[take_id, camera]["reason"], "severity": "error"})
+            for camera in cameras
+            if (take_id, camera) in errors
+        ]
+        for stage, report in (("temporal", temporal_report), ("visual", visual_report)):
+            events += [(stage, *found) for found in report.takes[take_id]["findings"]]
+        for event_id, (stage, named, cells) in enumerate(events, event_id + 1):
+            rows += [
+                {"event_id": event_id, "take_id": take_id, "camera_id": camera, "stage": stage}
+                | cells
+                for camera in named
+            ]
+    return rows
+
+
+def incomplete_steps(timing_limit, timed, scored):
+    """Say why the steps did not judge all of a camera, or None when they did.
+
+    timed and scored are its entries in the temporal and visual reports.
+    """
+    reasons = []
+    if timing_limit == "fewer_than_two_cameras":
+        reasons.append(
+            "Không so được thời gian giữa các camera: "
+            "take không đủ hai camera có thời điểm trình chiếu"
+        )
+    if "decode_error" in timed:
+        reasons.append(f"Không tìm được đứng hình trên toàn video: {timed['decode_error']}")
+    if "decode_error" in scored:
+        reasons.append(f"Không chấm được hình ảnh trên toàn video: {scored['decode_error']}")
+    if "texture_error" in scored:
+        reasons.append("Không chấm được mờ và che khuất: video không có texture")
+    return "; ".join(reasons) or None
+
+
 def load_tables(rows, output_dir):
     """Return the rows of each table, or exit when the results do not agree."""
     paths = {name: output_dir / name for results, _ in STAGES for name in results}
+    takes = {}
+    for row in rows:
+        takes.setdefault(row["take_id"], []).append(row["camera_id"])
     raw_frames = load_frames(paths["frames.csv"], FRAME_COLUMNS)
     frames = parse_frames(paths["frames.csv"], raw_frames)
     streams = load_entries(paths["streams.json"], list)
@@ -181,11 +332,12 @@ def load_tables(rows, output_dir):
     scores = load_measures(
         paths["visual_scores.csv"], visual.COLUMNS, ["sharpness", "occlusion"]
     )
+    alignment = load_alignment(paths["alignment.csv"])
     threshold = {"freeze_threshold": freeze.load_threshold(TEMPORAL_CONFIG)}
-    temporal_report = load_report(paths["temporal_report.json"], threshold)
+    temporal_report = load_report(paths["temporal_report.json"], threshold, takes)
     config = visual.load_thresholds(VISUAL_CONFIG)
     thresholds = {name: config[name] for name in visual.THRESHOLDS}
-    visual_report = load_report(paths["visual_report.json"], thresholds)
+    visual_report = load_report(paths["visual_report.json"], thresholds, takes)
 
     samples = {(row["take_id"], row["camera_id"]): row for row in rows}
     for name, found in (
@@ -194,8 +346,9 @@ def load_tables(rows, output_dir):
         ("frames_report.json", errors),
         ("frame_diffs.csv", differences),
         ("visual_scores.csv", scores),
-        ("temporal_report.json", temporal_report),
-        ("visual_report.json", visual_report),
+        ("alignment.csv", [(row["take_id"], row["camera_id"]) for row in alignment]),
+        ("temporal_report.json", temporal_report.cameras),
+        ("visual_report.json", visual_report.cameras),
     ):
         for sample in found:
             if sample not in samples:
@@ -218,6 +371,8 @@ def load_tables(rows, output_dir):
             for frame in raw_frames.get(sample, [])
         ):
             sys.exit(f"{paths['frames.csv']}: uri or stream_id of {name} does not match")
+        if error and not (error.get("reason") and isinstance(error["reason"], str)):
+            sys.exit(f"Invalid {paths['frames_report.json']}: no reason for {name}")
         # The video is there and matches its checksum, so such an error is from before
         if error and (
             error.get("reason") in ("missing_file", "checksum_mismatch")
@@ -229,8 +384,8 @@ def load_tables(rows, output_dir):
         expected = [(frame["frame_index"], frame["timestamp_s"]) for frame in sample_frames]
         measures = [{} for _ in sample_frames]
         for csv_name, table, report_name, report in (
-            ("visual_scores.csv", scores, "visual_report.json", visual_report),
-            ("frame_diffs.csv", differences, "temporal_report.json", temporal_report),
+            ("visual_scores.csv", scores, "visual_report.json", visual_report.cameras),
+            ("frame_diffs.csv", differences, "temporal_report.json", temporal_report.cameras),
         ):
             if sample not in report:
                 sys.exit(f"{name} is not in {paths[report_name]}")
@@ -246,7 +401,29 @@ def load_tables(rows, output_dir):
         frame_rows += [
             take | frame | values for frame, values in zip(sample_frames, measures)
         ]
-    return {"recordings": recordings, "frames": frame_rows}
+
+    check_alignment(paths, alignment, temporal_report, takes, frames)
+    events = list_events(takes, errors, temporal_report, visual_report)
+    found = {sample: [] for sample in samples}
+    for event in events:
+        found[event["take_id"], event["camera_id"]].append(event)
+    for sample, recording in zip(samples, recordings):
+        scored = visual_report.cameras[sample]
+        seen = [event for event in found[sample] if event["stage"] == "visual"]
+        partial = scored.get("decode_error") or scored.get("texture_error")
+        # A verdict its findings do not explain means that something is missing
+        if scored.get("verdict", "") != visual.verdict(seen, partial):
+            sys.exit(f"{paths['visual_report.json']}: wrong verdict for {'/'.join(sample)}")
+        limit = temporal_report.takes[sample[0]]["timing_limit"]
+        detail = incomplete_steps(limit, temporal_report.cameras[sample], scored)
+        recording["qa_status"] = visual.verdict(found[sample], detail)
+        recording["qa_detail"] = detail
+    return {
+        "recordings": recordings,
+        "frames": frame_rows,
+        "qa_events": events,
+        "alignment": alignment,
+    }
 
 
 def describe(path):

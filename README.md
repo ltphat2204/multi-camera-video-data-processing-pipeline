@@ -65,7 +65,7 @@ Xử lý dữ liệu, theo thứ tự:
 uv run python -m src.frames build      # giải mã, ghi Manifest frame và contact sheet
 uv run python -m src.frames check      # đối chiếu kết quả với FFprobe
 uv run python -m src.temporal build    # ghép camera và QA thời gian
-uv run python -m src.visual build      # chấm phơi sáng, độ nét, che khuất; kết luận QA từng camera
+uv run python -m src.visual build      # chấm phơi sáng, độ nét, che khuất; kết luận hình ảnh từng camera
 ```
 
 Lệnh trả exit 1 khi có mẫu lỗi, sai lệch hoặc phát hiện mức `error`.
@@ -76,7 +76,7 @@ Lệnh trả exit 1 khi có mẫu lỗi, sai lệch hoặc phát hiện mức `e
 uv run python -m src.release build 1.0.0
 ```
 
-Bản phát hành nằm trong `outputs/releases/1.0.0/`. Lệnh trả exit 0 kể cả khi có mẫu lỗi, và exit 1 khi từ chối đóng gói. Bản phát hành chứa checksum và số đo của dataset: chỉ giữ trên máy.
+Bản phát hành nằm trong `outputs/releases/1.0.0/`. Lệnh trả exit 0 kể cả khi có mẫu lỗi vì Kết luận QA nằm trong dữ liệu, và exit 1 khi từ chối đóng gói. Bản phát hành chứa checksum và số đo của dataset: chỉ giữ trên máy.
 
 Contact sheet chứa hình ảnh từ dataset: chỉ giữ trên máy, không commit, không đính kèm vào issue hay PR. Xem [quyền sử dụng](data/README.md#nguồn-và-quyền-sử-dụng).
 
