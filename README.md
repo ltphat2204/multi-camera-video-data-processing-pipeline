@@ -84,6 +84,12 @@ Bản phát hành nằm trong `outputs/releases/1.0.0/`. Lệnh trả exit 0 k�
 uv run python -m src.release check 1.0.0
 ```
 
+[Thử bản phát hành qua S3](docs/technicals/s3.md) với một server chạy trên máy; lệnh đọc lại, so checksum rồi xóa bucket tạm:
+
+```
+uv run python -m src.release upload 1.0.0 --endpoint 127.0.0.1:8333
+```
+
 Contact sheet chứa hình ảnh từ dataset: chỉ giữ trên máy, không commit, không đính kèm vào issue hay PR. Xem [quyền sử dụng](data/README.md#nguồn-và-quyền-sử-dụng).
 
 Đo tốc độ giải mã (chỉ trên Windows):
@@ -112,6 +118,7 @@ uv run pytest
 - [QA thời gian](docs/technicals/temporal.md): quy tắc ghép camera, loại phát hiện, timesync, đứng hình, giới hạn.
 - [QA hình ảnh](docs/technicals/visual.md): điểm từng frame, phát hiện phơi sáng, mờ và che khuất, kết luận từng camera, contact sheet của phát hiện.
 - [Bản phát hành](docs/technicals/release.md): cấu trúc, điều kiện đóng gói, kiểm tra, quy tắc tăng phiên bản, giới hạn.
+- [Thử bản phát hành qua S3](docs/technicals/s3.md): chạy server trên máy, các bước kiểm tra, giới hạn.
 - [So sánh CSV và Parquet](docs/technicals/storage_benchmark.md): cách đo, cách đọc kết quả, giới hạn.
 - [Tập đối chứng và đánh giá](docs/technicals/evaluation.md): cách tạo lỗi, nhãn, quy trình chọn ngưỡng.
 - [Dữ liệu](data/README.md), [đặc tả](docs/spec.md), [thuật ngữ](GLOSSARY.md).
