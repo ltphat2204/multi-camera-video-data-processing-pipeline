@@ -3,6 +3,7 @@ import ipaddress
 import json
 import os
 import re
+import secrets
 import shutil
 import sys
 from pathlib import PureWindowsPath
@@ -139,16 +140,17 @@ def upload(version, endpoint, output_dir):
         sys.exit(message)
 
     files, take_id = load_release(version, output_dir)
-    bucket = f"release-{version}"
+    # PyArrow also accepts a bucket that exists, so nobody else may be able to choose this name
+    bucket = f"release-{version}-{secrets.token_hex(8)}"
     try:
         s3 = connect(host, port, keys)
-        # shortcut: a bucket made by another program between this check and create_dir is
-        # taken for ours, because PyArrow accepts it; matters once the server is shared
         exists = s3.get_file_info(bucket).type != fs.FileType.NotFound
     except ERRORS as error:
         fail(f"Cannot use the S3 server at {endpoint}: {error}")
     if exists:
-        fail(f"Bucket {bucket} already exists: delete it, or use another server")
+        fail(f"Bucket {bucket} already exists: run the command again")
+    # Before it exists, so that the name is known even if the process is killed
+    print(f"Using bucket {bucket}", flush=True)
 
     problems = []
     try:

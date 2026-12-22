@@ -150,7 +150,7 @@ def test_existing_bucket_is_left_alone(released_repo, serve):
     server = serve(exists=True)
     result = run_upload(released_repo, server.address)
     assert result.returncode == 1
-    assert "release-1.0.0 already exists" in result.stderr
+    assert re.search(r"release-1\.0\.0-\w+ already exists", result.stderr)
     assert {request.split()[0] for request in server.requests} == {"HEAD"}
     assert server.exists
 
@@ -168,9 +168,15 @@ def test_bucket_is_deleted_after_a_failed_upload(released_repo, serve):
     )
     assert result.returncode == 1
     assert "Upload failed" in result.stderr and "***" in result.stderr
-    assert "PUT /release-1.0.0" in server.requests
-    assert "DELETE /release-1.0.0" in server.requests
+    bucket = re.search(r"release-1\.0\.0-[0-9a-f]{16}", result.stdout)[0]
+    assert f"PUT /{bucket}" in server.requests
+    deleted = [request for request in server.requests if request.startswith("DELETE")]
+    assert deleted == [f"DELETE /{bucket}"]
+    assert all(urlsplit(r.split()[1]).path.split("/")[1] == bucket for r in server.requests)
     assert not server.exists
+    # Another run does not use the same name
+    again = run_upload(released_repo, server.address)
+    assert "release-1.0.0-" in again.stdout and bucket not in again.stdout
     # Nothing in the environment moves the traffic to another server
     assert proxy.requests == []
 
@@ -179,7 +185,8 @@ def test_bucket_that_cannot_be_deleted_is_named(released_repo, serve):
     result = run_upload(released_repo, serve(undeletable=True).address)
     assert result.returncode == 1
     assert "Upload failed" in result.stderr
-    assert "Cannot delete bucket release-1.0.0" in result.stderr
+    bucket = re.search(r"release-1\.0\.0-\w+", result.stdout)[0]
+    assert f"Cannot delete bucket {bucket}," in result.stderr
 
 
 @pytest.mark.parametrize("target", ["http://192.0.2.1", "https://192.0.2.1"])
