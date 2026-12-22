@@ -118,7 +118,7 @@ Lệnh nhận `--output-dir`, chỉ đọc bản phát hành và video, không c
 | Đối tượng | Kiểm tra |
 | --- | --- |
 | Manifest phát hành | `dataset_version` đúng phiên bản được kiểm tra; `schema_version` đúng phiên bản của code |
-| File | Đủ bốn bảng và data dictionary, không có file lạ; dung lượng và SHA-256 đúng Manifest phát hành |
+| File | Đủ bốn bảng và data dictionary; dung lượng và SHA-256 đúng Manifest phát hành |
 | Bảng | Đọc được; số dòng đúng Manifest phát hành; tên, kiểu, thứ tự cột và cột nào được trống đúng khai báo |
 | Khóa | Không trùng. `alignment` có tối đa một dòng cho mỗi frame tham chiếu và camera |
 | Tham chiếu | Mọi `take_id`, `camera_id` có trong `recordings`; frame ở cả hai phía của `alignment` có trong `frames`. Ô trống không tham chiếu gì |

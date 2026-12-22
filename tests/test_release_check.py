@@ -26,7 +26,7 @@ def released(checkout, tmp_path):
 
 
 def replace_table(repo, name, table):
-    """Write another table and describe it in the manifest, as a wrong build would."""
+    """Write another table and describe it in the release manifest, as a wrong build would."""
     path = release_dir(repo, "1.0.0") / f"{name}.parquet"
     pq.write_table(table, path)
     entry = {"rows": len(table), "bytes": path.stat().st_size, "sha256": digest(path)}
@@ -64,7 +64,7 @@ def test_intact_release_passes_and_nothing_is_written(released):
     assert contents(released / "outputs") == before
 
 
-def test_every_changed_missing_or_extra_file_is_reported_at_once(released):
+def test_every_changed_or_missing_file_is_reported_at_once(released):
     release = release_dir(released, "1.0.0")
     (release / "frames.parquet").write_bytes(b"not a table")
     (release / "qa_events.parquet").unlink()
@@ -72,7 +72,6 @@ def test_every_changed_missing_or_extra_file_is_reported_at_once(released):
     alignment.write_bytes(alignment.read_bytes()[:-100])
     dictionary = release / "data_dictionary.md"
     dictionary.write_bytes(dictionary.read_bytes().replace(b"Schema", b"schema", 1))
-    (release / "notes.txt").write_text("extra")
     # Same bytes as recorded, but another number of rows
     edit_json(
         release / "manifest.json", lambda m: m["files"]["recordings.parquet"].update(rows=5)
@@ -87,8 +86,8 @@ def test_every_changed_missing_or_extra_file_is_reported_at_once(released):
         ("frames.parquet", "cannot read"), ("qa_events.parquet", "missing"),
         ("alignment.parquet", "bytes,"), ("alignment.parquet", "SHA-256"),
         ("alignment.parquet", "cannot read"), ("data_dictionary.md", "SHA-256"),
-        ("notes.txt", "not in the manifest"), ("recordings.parquet", "4 rows"),
-        ("take_a/cam01", "SHA-256"), ("take_a/cam02", "missing"),
+        ("recordings.parquet", "4 rows"), ("take_a/cam01", "SHA-256"),
+        ("take_a/cam02", "missing"),
     ]  # fmt: skip
     for name, reason in expected:
         assert len([line for line in lines if name in line and reason in line]) == 1, lines

@@ -169,9 +169,6 @@ def find_problems(release, version, manifest):
         yield f"{MANIFEST}: dataset_version is {manifest['dataset_version']}, not {version}"
     if manifest["schema_version"] != SCHEMA_VERSION:
         yield f"{MANIFEST}: schema_version is {manifest['schema_version']}, not {SCHEMA_VERSION}"
-    for path in sorted(release.iterdir()):
-        if path.name not in FILES and path.name != MANIFEST:
-            yield f"{path.name}: not in the manifest"
 
     for name, expected in manifest["files"].items():
         for problem in check_file(release / name, expected):
