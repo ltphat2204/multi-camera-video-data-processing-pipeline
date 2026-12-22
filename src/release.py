@@ -24,6 +24,7 @@ from src.schema import SCHEMA_VERSION, STREAM, arrow_schema, data_dictionary
 from src.smoke import require_tools
 from src.storage_benchmark import benchmark
 from src.temporal import TIMESYNC_ERRORS, find_timesync
+from src.upload import upload
 
 SOURCE = {"name": "Ego-Exo4D", "version": "v2"}
 TIMESTAMP_CONVENTION = (
@@ -506,12 +507,18 @@ def main():
     command = commands.add_parser("benchmark", help="compare CSV with Parquet on a version")
     command.add_argument("version", help="a version that was built")
     command.add_argument("--output-dir", type=Path, default="outputs")
+    command = commands.add_parser("upload", help="test a version on a local S3 server")
+    command.add_argument("version", help="a version that was built")
+    command.add_argument("--endpoint", required=True, help="such as 127.0.0.1:8333")
+    command.add_argument("--output-dir", type=Path, default="outputs")
     args = parser.parse_args()
     # Windows pipes may use a code page that cannot encode every video path
     sys.stdout.reconfigure(errors="backslashreplace")
 
     if args.command == "build":
         build(args.version, args.inventory, args.output_dir)
+    elif args.command == "upload":
+        upload(args.version, args.endpoint, args.output_dir)
     else:
         benchmark(args.version, args.output_dir)
 
