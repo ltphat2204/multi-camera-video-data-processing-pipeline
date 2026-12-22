@@ -86,6 +86,12 @@ Contact sheet chứa hình ảnh từ dataset: chỉ giữ trên máy, không co
 uv run python -m src.frames benchmark
 ```
 
+[So sánh CSV và Parquet](docs/technicals/storage_benchmark.md) trên một bản phát hành, ghi `outputs/storage_benchmark.json`:
+
+```
+uv run python -m src.release benchmark 1.0.0
+```
+
 Đánh giá QA trên tập đối chứng có lỗi biết trước (`temporal evaluate`, `visual evaluate`) gồm nhiều bước phải làm đúng thứ tự: xem [hướng dẫn đánh giá](docs/technicals/evaluation.md).
 
 Chạy test (không cần dữ liệu Ego-Exo4D):
@@ -100,6 +106,7 @@ uv run pytest
 - [QA thời gian](docs/technicals/temporal.md): quy tắc ghép camera, loại phát hiện, timesync, đứng hình, giới hạn.
 - [QA hình ảnh](docs/technicals/visual.md): điểm từng frame, phát hiện phơi sáng, mờ và che khuất, kết luận từng camera, contact sheet của phát hiện.
 - [Bản phát hành](docs/technicals/release.md): cấu trúc, điều kiện đóng gói, quy tắc tăng phiên bản, giới hạn.
+- [So sánh CSV và Parquet](docs/technicals/storage_benchmark.md): cách đo, cách đọc kết quả, giới hạn.
 - [Tập đối chứng và đánh giá](docs/technicals/evaluation.md): cách tạo lỗi, nhãn, quy trình chọn ngưỡng.
 - [Dữ liệu](data/README.md), [đặc tả](docs/spec.md), [thuật ngữ](GLOSSARY.md).
 

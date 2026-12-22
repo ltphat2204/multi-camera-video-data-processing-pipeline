@@ -21,6 +21,7 @@ from src.frames import COLUMNS as FRAME_COLUMNS
 from src.inventory import file_digest, load_inventory
 from src.schema import SCHEMA_VERSION, STREAM, arrow_schema, data_dictionary
 from src.smoke import require_tools
+from src.storage_benchmark import benchmark
 from src.temporal import TIMESYNC_ERRORS, find_timesync
 
 SOURCE = {"name": "Ego-Exo4D", "version": "v2"}
@@ -324,11 +325,17 @@ def main():
     command.add_argument("version", help="MAJOR.MINOR.PATCH")
     command.add_argument("--inventory", default="data/inventory.csv")
     command.add_argument("--output-dir", type=Path, default="outputs")
+    command = commands.add_parser("benchmark", help="compare CSV with Parquet on a version")
+    command.add_argument("version", help="a version that was built")
+    command.add_argument("--output-dir", type=Path, default="outputs")
     args = parser.parse_args()
     # Windows pipes may use a code page that cannot encode every video path
     sys.stdout.reconfigure(errors="backslashreplace")
 
-    build(args.version, args.inventory, args.output_dir)
+    if args.command == "build":
+        build(args.version, args.inventory, args.output_dir)
+    else:
+        benchmark(args.version, args.output_dir)
 
 
 if __name__ == "__main__":
