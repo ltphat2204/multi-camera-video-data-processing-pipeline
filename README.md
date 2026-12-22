@@ -130,5 +130,5 @@ uv run pytest
 - [x] [M01: Video Inspection & Decoding](docs/milestone/M01-video-inspection-decoding.md)
 - [x] [M02: Multi-Camera Ingestion & Temporal Integrity](docs/milestone/M02-temporal-integrity.md)
 - [x] [M03: Visual Quality Assessment](docs/milestone/M03-visual-quality.md)
-- [ ] [M04: Dataset Storage & Packaging](docs/milestone/M04-storage-packaging.md)
+- [x] [M04: Dataset Storage & Packaging](docs/milestone/M04-storage-packaging.md)
 - [ ] [M05: Integrated Pipeline & Benchmark](docs/milestone/M05-integrated-pipeline.md)

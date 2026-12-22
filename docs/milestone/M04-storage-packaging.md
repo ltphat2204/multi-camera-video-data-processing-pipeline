@@ -30,7 +30,7 @@ Biến metadata và kết quả QA thành dataset dễ truy vấn và tái sử 
 
 ## Kiểm chứng đầu ra
 
-- [ ] Kiểm tra schema, ID, URI và checksum.
-- [ ] Truy vấn theo take, camera, QA status.
-- [ ] Đo dung lượng và thời gian đọc.
-- [ ] Phân biệt kết quả local emulator với cloud thật.
+- [x] Kiểm tra schema, ID, URI và checksum.
+- [x] Truy vấn theo take, camera, QA status.
+- [x] Đo dung lượng và thời gian đọc.
+- [x] Phân biệt kết quả local emulator với cloud thật.
