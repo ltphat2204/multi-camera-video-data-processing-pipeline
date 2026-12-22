@@ -374,9 +374,9 @@ def build(inventory, output_dir, config):
         with open(diffs_path, "w", encoding="utf-8", newline="") as file:
             writer = csv.writer(file, lineterminator="\n")
             writer.writerows([freeze.COLUMNS, *differences])
+        report = {"thresholds": {"freeze_threshold": threshold}, "takes": reports}
         report_path.write_text(
-            json.dumps({"takes": reports}, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
+            json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
     except OSError as error:
         sys.exit(f"Cannot write {error.filename}: {error.strerror}")

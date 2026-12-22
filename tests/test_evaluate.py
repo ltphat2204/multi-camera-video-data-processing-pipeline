@@ -42,7 +42,7 @@ def write_inputs(tmp_path, labels, findings, diffs=()):
         {"take_id": case, "cameras": [{"camera_id": "cam01"}], "findings": entries}
         for case, entries in findings.items()
     ]
-    report = json.dumps({"takes": takes})
+    report = json.dumps({"thresholds": {"freeze_threshold": 0.1}, "takes": takes})
     (tmp_path / "results/temporal_report.json").write_text(report, encoding="utf-8")
     text = "\n".join([DIFFS, *diffs]) + "\n"
     (tmp_path / "results/frame_diffs.csv").write_text(text, encoding="utf-8")
