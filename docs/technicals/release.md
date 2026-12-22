@@ -34,7 +34,8 @@ Schema được khai báo một lần trong [`src/schema.py`](../../src/schema.p
 | `git_commit` | Commit của mã dùng để đóng gói |
 | `source` | Tên và phiên bản của nguồn |
 | `timestamp_convention` | `timestamp_s` là thời điểm trình chiếu tính bằng giây, không phải thời điểm ghi |
-| `configs`, `inputs` | SHA-256 của các cấu hình, inventory và từng file kết quả |
+| `configs` | SHA-256 của `configs/subset.yaml`, `configs/temporal.yaml` và `configs/visual.yaml` |
+| `inputs` | SHA-256 của inventory và từng file kết quả |
 | `versions` | Phiên bản Python, thư viện, FFmpeg và FFprobe; `av_ffmpeg` là FFmpeg đi kèm PyAV |
 | `files` | Dung lượng (`bytes`) và `sha256` của từng bảng và data dictionary; bảng có thêm số dòng (`rows`) |
 

@@ -27,6 +27,8 @@ TIMESTAMP_CONVENTION = (
     "Thời điểm trình chiếu (PTS × time_base) tính bằng giây trên trục thời gian "
     "của từng video, không phải thời điểm ghi"
 )
+# The selection of samples; the other configs hold the thresholds of the reports
+SUBSET_CONFIG = "configs/subset.yaml"
 LIBRARIES = ["av", "numpy", "opencv-python-headless", "pyarrow", "pyyaml"]
 
 
@@ -122,7 +124,7 @@ def build(version, inventory, output_dir):
             "timestamp_convention": TIMESTAMP_CONVENTION,
             "configs": {
                 path: file_digest(path, "sha256")
-                for path in (TEMPORAL_CONFIG, VISUAL_CONFIG)
+                for path in (SUBSET_CONFIG, TEMPORAL_CONFIG, VISUAL_CONFIG)
             },
             "inputs": {"inventory.csv": file_digest(inventory, "sha256")}
             | {path.name: file_digest(path, "sha256") for path in results},

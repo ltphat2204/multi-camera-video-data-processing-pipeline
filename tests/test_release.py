@@ -119,7 +119,7 @@ def test_manifest_describes_the_release_and_its_origin(release_repo):
     assert manifest["git_commit"] == head
     assert manifest["configs"] == {
         name: digest(release_repo / name)
-        for name in ("configs/temporal.yaml", "configs/visual.yaml")
+        for name in ("configs/subset.yaml", "configs/temporal.yaml", "configs/visual.yaml")
     }
     outputs = [
         "frames.csv", "streams.json", "frames_report.json", "alignment.csv",
