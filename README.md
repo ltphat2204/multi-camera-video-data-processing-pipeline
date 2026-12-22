@@ -14,19 +14,19 @@ flowchart LR
     B --> C[Decode / thời điểm trình chiếu]
     C --> D[Temporal QA]
     D --> E[Visual QA]
-    E --> F[Versioned manifest]
+    E --> F[Release manifest]
     F --> G[Release]
 ```
 
 - **Input:** MP4 nhiều camera, metadata take/camera, dữ liệu thời gian và cảm biến nếu có.
-- **Output:** manifest có phiên bản, bảng metadata và QA theo take/camera/interval, đường dẫn video, báo cáo kiểm chứng.
+- **Output:** Manifest phát hành, bảng metadata và QA theo take/camera/interval, đường dẫn video, báo cáo kiểm chứng.
 
 ## Trọng tâm kỹ thuật
 
 - **Thời gian của video:** đọc PTS và time base, không coi số thứ tự frame là thời điểm ghi.
 - **Tính toàn vẹn thời gian:** ghép quan sát giữa các camera theo thời điểm trình chiếu; phát hiện frame gap, frame trùng, camera thiếu, offset và drift.
 - **Chất lượng hình ảnh:** chấm điểm blur và exposure, đánh giá che khuất khi cần, tổng hợp lỗi thành khoảng thời gian.
-- **Đóng gói dữ liệu:** Parquet, manifest có phiên bản, checksum và provenance.
+- **Đóng gói dữ liệu:** Parquet, Manifest phát hành, checksum và provenance.
 - **Khả năng chạy lại:** xử lý theo luồng, chạy từ cấu hình, đối chiếu kết quả giữa các lần chạy.
 
 ## Công nghệ

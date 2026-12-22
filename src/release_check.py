@@ -64,7 +64,7 @@ def load_manifest(path):
 
 
 def check_file(path, expected):
-    """Yield how a file differs from its entry in the manifest."""
+    """Yield how a file differs from its entry in the release manifest."""
     if not path.is_file():
         yield "missing"
         return
@@ -74,9 +74,9 @@ def check_file(path, expected):
         yield f"cannot read: {error.strerror}"
         return
     if size != expected["bytes"]:
-        yield f"{size} bytes, but the manifest has {expected['bytes']}"
+        yield f"{size} bytes, but the release manifest has {expected['bytes']}"
     if sha256 != expected["sha256"]:
-        yield f"SHA-256 is {sha256}, but the manifest has {expected['sha256']}"
+        yield f"SHA-256 is {sha256}, but the release manifest has {expected['sha256']}"
 
 
 def schema_difference(found, declared):
@@ -189,7 +189,7 @@ def find_problems(release, version, manifest):
         tables[name] = table
         rows = manifest["files"][path.name]["rows"]
         if len(table) != rows:
-            yield f"{path.name}: {len(table)} rows, but the manifest has {rows}"
+            yield f"{path.name}: {len(table)} rows, but the release manifest has {rows}"
         if difference:
             yield f"{path.name}: {difference}"
     yield from check_keys(tables)

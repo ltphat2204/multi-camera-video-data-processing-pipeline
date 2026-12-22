@@ -128,7 +128,7 @@ Lệnh in mọi sai lệch, mỗi sai lệch một dòng, rồi dòng cuối ghi
 
 Manifest phát hành thiếu hoặc sai cấu trúc thì lệnh dừng ngay với exit 1. Bảng không đọc được, hoặc cột bị thiếu hay sai kiểu, làm các kiểm tra khóa, tham chiếu và video cần đến nó bị bỏ qua; sửa xong thì chạy lại.
 
-SHA-256 của các bảng nằm ngay trong Manifest phát hành, nên lệnh phát hiện file hỏng hoặc bị sửa nhầm, không phát hiện được người cố ý sửa cả bảng lẫn manifest.
+SHA-256 của các bảng nằm ngay trong Manifest phát hành, nên lệnh phát hiện file hỏng hoặc bị sửa nhầm, không phát hiện được người cố ý sửa cả bảng lẫn Manifest phát hành.
 
 ## Phiên bản
 
