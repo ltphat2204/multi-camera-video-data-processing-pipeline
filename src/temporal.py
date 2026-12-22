@@ -239,10 +239,13 @@ def add_capture_delta(rows, report, cameras, timesync):
         summary["capture_limit"] = limits.get(camera) or limits.get(reference)
 
 
+FEWER_THAN_TWO_CAMERAS = "fewer_than_two_cameras"
+
+
 def timing_limit(count):
     """Say what comparing this many cameras with a time cannot tell, or None."""
     if count < 2:
-        return "fewer_than_two_cameras"
+        return FEWER_THAN_TWO_CAMERAS
     return "two_cameras" if count == 2 else None
 
 

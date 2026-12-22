@@ -223,7 +223,7 @@ def incomplete_steps(timing_limit, timed, scored):
     timed and scored are its entries in the temporal and visual reports.
     """
     reasons = []
-    if timing_limit == "fewer_than_two_cameras":
+    if timing_limit == temporal.FEWER_THAN_TWO_CAMERAS:
         reasons.append(
             "Không so được thời gian giữa các camera: "
             "take không đủ hai camera có thời điểm trình chiếu"

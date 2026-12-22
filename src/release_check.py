@@ -109,7 +109,7 @@ def pick(tables, name, columns):
     return tables[name].select(columns)
 
 
-def in_order(rows, columns):
+def sorted_values(rows, columns):
     """Return the values as text, sorted because group_by and join do not keep an order."""
     rows = rows.sort_by([(column, "ascending") for column in columns])
     for row in rows.select(columns).to_pylist():
@@ -126,7 +126,7 @@ def check_keys(tables):
         if name == "alignment":
             rows = rows.filter(pc.field("reference_frame_index").is_valid())
         rows = rows.group_by(key).aggregate([([], "count_all")])
-        for value in in_order(rows.filter(pc.field("count_all") > 1), key):
+        for value in sorted_values(rows.filter(pc.field("count_all") > 1), key):
             yield f"{name}.parquet: duplicate {'/'.join(key)} {value}"
 
 
@@ -138,7 +138,7 @@ def check_references(tables):
             continue
         rows = rows.filter(pc.field(columns[-1]).is_valid()).group_by(columns).aggregate([])
         rows = rows.join(known, columns, target_columns, join_type="left anti")
-        for value in in_order(rows, columns):
+        for value in sorted_values(rows, columns):
             yield f"{name}.parquet: {'/'.join(columns)} {value} is not in {target}.parquet"
 
 
