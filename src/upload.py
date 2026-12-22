@@ -1,6 +1,5 @@
 import hashlib
 import ipaddress
-import json
 import os
 import re
 import secrets
@@ -12,7 +11,7 @@ import pyarrow.fs as fs
 import pyarrow.parquet as pq
 
 from src.inventory import file_digest, in_data_root
-from src.schema import TABLES
+from src.release_check import FILES, MANIFEST, load_manifest
 
 KEYS = "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY"
 CHUNK = 8 * 1024 * 1024
@@ -56,14 +55,13 @@ def connect(host, port, keys):
 def load_release(version, output_dir):
     """Return {object key: (local file, SHA-256)} and a take, once every file matches."""
     release = output_dir / "releases" / version
-    path = release / "manifest.json"
+    path = release / MANIFEST
+    manifest = load_manifest(path)
+    if manifest["dataset_version"] != version:
+        sys.exit(f"{path} is not of version {version}")
     try:
-        content = path.read_bytes()
-        manifest = json.loads(content)
-        if manifest["dataset_version"] != version:
-            sys.exit(f"{path} is not of version {version}")
-        files = {path.name: (path, hashlib.sha256(content).hexdigest())}
-        for name in [*(f"{table}.parquet" for table in TABLES), "data_dictionary.md"]:
+        files = {MANIFEST: (path, file_digest(path, "sha256"))}
+        for name in FILES:
             files[name] = release / name, manifest["files"][name]["sha256"]
         files = {f"releases/{version}/{name}": file for name, file in files.items()}
         check_files(files.values())
