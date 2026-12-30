@@ -1,0 +1,10 @@
+# Every exo camera of the takes on disk. The last three takes were held out in M03:
+# no threshold was chosen on them.
+source: data/raw/egoexo4d
+takes:
+  cmu_bike02_4: [cam01, cam02, cam03, cam04]
+  cmu_bike08_5: [cam01, cam02, cam03, cam04]
+  georgiatech_covid_14_7: [cam01, cam02, cam03, cam04]
+  indiana_bike_11_11: [cam01, cam02, cam03, cam04]
+  nus_cpr_06_2: [cam01, cam02, cam03, cam04]
+  sfu_cooking025_3: [cam01, cam02, cam03, cam04]
