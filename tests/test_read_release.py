@@ -5,22 +5,14 @@ import sys
 
 import pytest
 from test_frames import ROOT
-from test_release import edit_json, read_manifest, read_table, release_dir, run_release
+from test_release import edit_json, read_manifest, read_table, release_dir
 from test_release_check import replace_cells, replace_table
 
 
-@pytest.fixture(scope="module")
-def built_release(built_repo, tmp_path_factory):
-    repo = shutil.copytree(built_repo, tmp_path_factory.mktemp("read") / "repo")
-    result = run_release(repo, "build", "1.0.0")
-    assert result.returncode == 0, result.stderr
-    return release_dir(repo, "1.0.0")
-
-
 @pytest.fixture
-def checkout(built_release, tmp_path):
-    """Only a release and the reader, with no code of the pipeline around them."""
-    shutil.copytree(built_release, release_dir(tmp_path, "1.0.0"))
+def checkout(pipeline_repo, tmp_path):
+    """Only a copy of the release of the pipeline and the reader, with no code of the pipeline around them."""
+    shutil.copytree(release_dir(pipeline_repo, "1.0.0"), release_dir(tmp_path, "1.0.0"))
     shutil.copy(ROOT / "examples/read_release.py", tmp_path)
     return tmp_path
 
@@ -51,7 +43,10 @@ def refusal(checkout):
 def test_every_sample_has_the_fields_of_the_contract(checkout):
     samples = read(checkout)
 
-    assert names(samples) == ["take_a/cam01", "take_a/cam02", "take_b/cam01", "take_b/cam02"]
+    # Without the excluded take_a/cam03 and take_c/cam02
+    assert names(samples) == [
+        "take_a/cam01", "take_a/cam02", "take_b/cam01", "take_b/cam02", "take_c/cam01",
+    ]  # fmt: skip
     assert samples[0] == {
         "take_id": "take_a",
         "camera_id": "cam01",
@@ -61,11 +56,11 @@ def test_every_sample_has_the_fields_of_the_contract(checkout):
         "dataset_version": "1.0.0",
         "timestamp_convention": read_manifest(checkout)["timestamp_convention"],
     }
-    assert [sample["qa_status"] for sample in samples] == ["pass", "pass", "fail", "fail"]
+    assert [sample["qa_status"] for sample in samples] == ["pass", "pass", "fail", "fail", None]
 
 
 def test_filter_never_returns_a_sample_without_a_conclusion(checkout):
-    statuses = ["pass", None, "review", "fail"]
+    statuses = ["pass", None, "review", "fail", None]
     table = replace_cells(read_table(checkout, "recordings"), "qa_status", statuses)
     replace_table(checkout, "recordings", table)
 
@@ -74,7 +69,7 @@ def test_filter_never_returns_a_sample_without_a_conclusion(checkout):
     usable = read(checkout, "--qa-status", "pass", "review")
     assert names(usable) == ["take_a/cam01", "take_b/cam01"]
     every = read(checkout, "--qa-status", "pass", "review", "fail")
-    assert "take_a/cam02" not in names(every)
+    assert names(every) == ["take_a/cam01", "take_b/cam01", "take_b/cam02"]
 
 
 def test_release_from_before_excluded_samples_is_read(checkout):
