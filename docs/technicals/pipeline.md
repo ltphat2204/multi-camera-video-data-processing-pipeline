@@ -66,7 +66,7 @@ uv run python -m src.pipeline compare outputs/releases/1.0.0 outputs/again/relea
 
 Mỗi điểm khác là một dòng. Kết quả giống nhau thì exit 0. Bản phát hành cũ không có trường `excluded` được coi là không có mẫu bị loại.
 
-Trước khi so, lệnh kiểm tra từng bản phát hành như [`release check`](release.md#kiểm-tra), trừ video và việc `dataset_version` khớp phiên bản được yêu cầu. Thư mục không hợp lệ, kể cả khi bảng không khớp SHA-256 trong manifest của chính nó, thì lệnh dừng với thông báo và exit 1.
+Trước khi so, lệnh kiểm tra từng bản phát hành như [`release check`](release.md#kiểm-tra), trừ video và việc `dataset_version` khớp phiên bản được yêu cầu. Thư mục không hợp lệ, kể cả khi bảng không khớp SHA-256 trong Manifest phát hành của chính nó, thì lệnh dừng với thông báo và exit 1.
 
 Parquet chỉ giống từng byte khi cùng phiên bản PyArrow. Nếu hai bản phát hành khác `versions pyarrow`, SHA-256 của bảng có thể khác dù mọi giá trị giống nhau; muốn kết luận thì chạy lại với cùng phiên bản, theo `uv.lock`.
 
