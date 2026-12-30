@@ -7,6 +7,7 @@ from fractions import Fraction
 from src import freeze, temporal, visual
 from src.check import load_entries, load_frames, read_csv
 from src.frames import COLUMNS as FRAME_COLUMNS
+from src.inventory import FILE_ERRORS
 from src.schema import STREAM
 
 TEMPORAL_CONFIG, VISUAL_CONFIG = "configs/temporal.yaml", "configs/visual.yaml"
@@ -306,9 +307,9 @@ def load_tables(rows, output_dir, excluded):
         if error and error.get("decoded_frames") != len(sample_frames):
             sys.exit(f"{paths['frames_report.json']}: the error of {name} is out of date")
         # The file must still be as it was when the sample was decoded
-        reported = error["reason"] if error else None
+        reported = error["reason"] if error and error["reason"] in FILE_ERRORS else None
         reason, detail = excluded.get(sample, (None, "the video matches its checksum"))
-        if reason != (reported if reported in ("missing_file", "checksum_mismatch") else None):
+        if reason != reported:
             sys.exit(
                 f"{paths['frames_report.json']}: the result of {name} is out of date: {detail}"
             )

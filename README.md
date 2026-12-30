@@ -90,7 +90,7 @@ Lệnh trả exit 1 khi có mẫu lỗi, sai lệch hoặc phát hiện mức `e
 uv run python -m src.release build 1.0.0
 ```
 
-Bản phát hành nằm trong `outputs/releases/1.0.0/`. Mẫu có file bị mất hoặc sai checksum bị [loại khỏi bản phát hành](docs/technicals/release.md#mẫu-bị-loại) và được ghi vào manifest; mẫu lỗi khác vẫn nằm trong đó kèm Kết luận QA. Lệnh trả exit 0 trong cả hai trường hợp, và exit 1 khi từ chối đóng gói. Bản phát hành chứa checksum và số đo của dataset: chỉ giữ trên máy.
+Bản phát hành nằm trong `outputs/releases/1.0.0/`. Mẫu có file bị mất hoặc sai checksum bị [loại khỏi bản phát hành](docs/technicals/release.md#mẫu-bị-loại) và được ghi vào Manifest phát hành; mẫu lỗi khác vẫn nằm trong đó kèm Kết luận QA. Lệnh trả exit 0 trong cả hai trường hợp, và exit 1 khi từ chối đóng gói. Bản phát hành chứa checksum và số đo của dataset: chỉ giữ trên máy.
 
 [Kiểm tra](docs/technicals/release.md#kiểm-tra) một bản phát hành còn nguyên vẹn hay không; lệnh in mọi sai lệch và trả exit 1 khi có:
 

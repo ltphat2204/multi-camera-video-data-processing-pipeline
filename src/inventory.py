@@ -9,6 +9,8 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from src.smoke import check_video, load_config, require_tools
 
 COLUMNS = ["take_id", "camera_id", "uri", "sha256"]
+# Why find_file_error() rejects a file, whatever it contains
+FILE_ERRORS = MISSING_FILE, CHECKSUM_MISMATCH = "missing_file", "checksum_mismatch"
 
 
 def file_digest(path, algorithm):
@@ -135,10 +137,10 @@ def find_file_error(row):
     """
     uri = row["uri"]
     if not Path(uri).is_file():
-        return "missing_file", f"Video not found: {uri}"
+        return MISSING_FILE, f"Video not found: {uri}"
     sha256 = file_digest(uri, "sha256")
     if sha256 != row["sha256"]:
-        return "checksum_mismatch", f"SHA-256 of {uri} is {sha256}"
+        return CHECKSUM_MISMATCH, f"SHA-256 of {uri} is {sha256}"
     return None
 
 

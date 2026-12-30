@@ -44,8 +44,7 @@ def result_differences(releases, manifests):
         rows = [read_rows(release / f"{name}.parquet", columns) for release in releases]
         for difference in only_in_one(*rows, columns):
             yield f"{name}.parquet: {label}{difference}"
-    # Releases made before samples could be excluded do not have this field
-    excluded = [manifest.get("excluded", []) for manifest in manifests]
+    excluded = [manifest["excluded"] for manifest in manifests]
     for difference in only_in_one(*excluded, list(EXCLUDED_FIELDS)):
         yield f"excluded: {difference}"
     for name in TABLES:

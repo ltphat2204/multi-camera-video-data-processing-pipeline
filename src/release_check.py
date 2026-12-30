@@ -57,7 +57,7 @@ def load_manifest(path):
         fields = ", ".join(f"{name} ({kind.__name__})" for name, kind in MANIFEST_FIELDS.items())
         sys.exit(f"Invalid {path}: needs {fields}")
     # Releases made before samples could be excluded do not have this field
-    excluded = manifest.get("excluded", [])
+    excluded = manifest.setdefault("excluded", [])
     if type(excluded) is not list or not all(
         has_fields(entry, EXCLUDED_FIELDS) for entry in excluded
     ):
@@ -211,7 +211,7 @@ def find_content_problems(release, manifest):
             yield f"{path.name}: {difference}"
     yield from check_keys(tables)
     yield from check_references(tables)
-    yield from check_excluded(tables, manifest.get("excluded", []))
+    yield from check_excluded(tables, manifest["excluded"])
     return tables
 
 
