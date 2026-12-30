@@ -2,20 +2,38 @@ import argparse
 import json
 import shutil
 import sys
+import time
 import traceback
+from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from datetime import UTC, datetime
 from multiprocessing import get_context
 from pathlib import Path
 
+import psutil
+import pyarrow.parquet as pq
+
 from src import frames, release, temporal, visual
+from src.benchmark import peak_rss_bytes
+from src.check import load_entries, load_frames
 from src.freeze import load_threshold
 from src.inventory import file_digest, load_inventory, load_subset
 from src.release_tables import TEMPORAL_CONFIG, VISUAL_CONFIG
 from src.smoke import load_config, require_tools
+from src.storage_benchmark import describe_machine
 
 REPORT = "pipeline_report.json"
+MEASUREMENT = {
+    "file_cache": (
+        "The operating system's file cache was not controlled: a stage may read a file "
+        "faster because an earlier stage or run has read it"
+    ),
+    "peak_rss": (
+        "Measured inside the process of each stage, on Windows only; includes the loaded "
+        "libraries, but not the FFprobe processes that a stage starts"
+    ),
+}
 
 
 def load_pipeline_config(path):
@@ -46,7 +64,7 @@ def check_subset(rows, inventory, subset):
         )
 
 
-def run_stage(main, arguments):
+def run_command(main, arguments):
     """Run a stage command in this process; return its exit code, or why it stopped as text."""
     sys.argv[1:] = arguments
     try:
@@ -61,15 +79,90 @@ def run_stage(main, arguments):
     return 0
 
 
+def run_stage(main, arguments):
+    """Like run_command, but also return the peak RAM of this process."""
+    return run_command(main, arguments), peak_rss_bytes()
+
+
 def run_in_own_process(main, arguments):
     """Like run_stage, but in a new process, so that its peak RAM is its own."""
     try:
         with ProcessPoolExecutor(1, mp_context=get_context("spawn")) as pool:
             return pool.submit(run_stage, main, arguments).result()
     except BrokenProcessPool:
-        return "its process was terminated"
+        return "its process was terminated", None
     except KeyboardInterrupt:
-        return "interrupted"
+        return "interrupted", None
+
+
+def file_states(directory):
+    """Return {path: (modification time, size)} of every file under a directory."""
+    states = {}
+    for path in directory.rglob("*"):
+        try:
+            if path.is_file():
+                stat = path.stat()
+                states[path] = stat.st_mtime_ns, stat.st_size
+        except OSError:
+            pass  # A file that goes away meanwhile must not stop the pipeline
+    return states
+
+
+def count_frames(output_dir):
+    """Return how much video the stages of this run read, from the frame manifest."""
+    samples = load_frames(output_dir / "frames.csv", frames.COLUMNS)
+    streams = load_entries(output_dir / "streams.json", list)
+    durations = [streams[sample]["duration_s"] for sample in samples]
+    known = [duration for duration in durations if duration is not None]
+    return {
+        "frames": sum(map(len, samples.values())),
+        "video_s": sum(known) if known or not durations else None,
+        "samples_without_duration": len(durations) - len(known),
+    }
+
+
+def measures(wall_s, volume, peak, written):
+    """Return the measures of a stage or of the run; volume is what it read, None if unknown."""
+    count, video_s = (volume["frames"], volume["video_s"]) if volume else (None, None)
+    return {
+        "wall_s": wall_s,
+        "frames_per_s": None if count is None else count / wall_s,
+        # The same as seconds of video per second
+        "video_hours_per_hour": None if video_s is None else video_s / wall_s,
+        "peak_rss_bytes": peak,
+        "written_bytes": written,
+    }
+
+
+def measure_run(started, stages, volume, completed):
+    """Return the performance section: what the run read, and the measures of all of it."""
+    peaks = [stage["peak_rss_bytes"] for stage in stages]
+    whole = measures(
+        time.perf_counter() - started,
+        volume if completed else None,
+        None if None in peaks else max(peaks),
+        sum(stage["written_bytes"] for stage in stages),
+    )
+    unknown = {"frames": None, "video_s": None, "samples_without_duration": None}
+    return (volume or unknown) | {"pipeline": whole}
+
+
+def summarise_qa(release_dir):
+    """Count the verdicts and the findings of a release."""
+    statuses = pq.read_table(release_dir / "recordings.parquet")["qa_status"].to_pylist()
+    counts = Counter(status or "no_verdict" for status in statuses)
+    events = pq.read_table(release_dir / "qa_events.parquet", columns=["event_id", "type"])
+    # A finding of a pair of cameras has two rows with the same event_id
+    findings = {row["event_id"]: row["type"] for row in events.to_pylist()}
+    manifest = json.loads((release_dir / "manifest.json").read_bytes())
+    return {
+        "samples": len(statuses),
+        "samples_by_status": {
+            status: counts[status] for status in ("pass", "review", "fail", "no_verdict")
+        },
+        "findings_by_type": dict(sorted(Counter(findings.values()).items())),
+        "excluded": manifest["excluded"],
+    }
 
 
 def write_report(path, report):
@@ -82,12 +175,13 @@ def write_report(path, report):
 
 
 def run(version, config_path, output_dir):
+    started = time.perf_counter()
     # Everything that can be refused is refused here, before the long decoding
     config = load_pipeline_config(config_path)
     inventory, subset = config["inventory"], config.get("subset")
     output_dir = output_dir or Path(config["output_dir"])
     release_dir = release.new_release(version, output_dir)
-    require_tools()
+    tools = require_tools()
     configs = [config_path, TEMPORAL_CONFIG, VISUAL_CONFIG, *([subset] if subset else [])]
     commit = release.committed_head(configs)
     load_threshold(TEMPORAL_CONFIG)
@@ -122,22 +216,44 @@ def run(version, config_path, output_dir):
         "config": Path(config_path).as_posix(),
         "subset": Path(subset).as_posix() if subset else None,
         "inventory": {"path": Path(inventory).as_posix(), "sha256": inventory_sha256},
+        "environment": describe_machine()
+        | {
+            "physical_cpus": psutil.cpu_count(logical=False),
+            "versions": release.tool_versions(tools),
+        },
+        "measurement": MEASUREMENT,
         "stages": [],
         "stopped": None,
+        "performance": None,
+        "qa": None,
     }
     path = output_dir / REPORT
+    volume = None
     for name, main, arguments, may_have_bad_samples in stages:
         # Before each stage too: a killed pipeline must not leave the report of an earlier run
         write_report(path, report)
         print(f"== {name}", flush=True)
-        code = run_in_own_process(main, arguments)
+        before = file_states(output_dir)
+        stage_started = time.perf_counter()
+        code, peak = run_in_own_process(main, arguments)
+        wall_s = time.perf_counter() - stage_started
+        written = sum(
+            state[1]
+            for file, state in file_states(output_dir).items()
+            if before.get(file) != state
+        )
         if code == 0:
             outcome = "completed"
         elif code == 1 and may_have_bad_samples:
             outcome = "completed_with_errors"
         else:
             outcome = "stopped"
-        report["stages"].append({"stage": name, "outcome": outcome})
+        if name == "frames build" and outcome != "stopped":
+            volume = count_frames(output_dir)
+        read = None if outcome == "stopped" else volume
+        report["stages"].append(
+            {"stage": name, "outcome": outcome} | measures(wall_s, read, peak, written)
+        )
         if outcome == "stopped":
             reason = code if isinstance(code, str) else f"exit code {code}"
             if name == "release check":
@@ -149,9 +265,11 @@ def run(version, config_path, output_dir):
                 except OSError as error:
                     reason += f"; cannot remove {release_dir}: {error.strerror}"
             report |= {"status": "stopped", "stopped": {"stage": name, "reason": reason}}
+            report["performance"] = measure_run(started, report["stages"], volume, False)
             write_report(path, report)
             sys.exit(f"{name} stopped: {reason}\nReport: {path}")
-    report["status"] = "completed"
+    report |= {"status": "completed", "qa": summarise_qa(release_dir)}
+    report["performance"] = measure_run(started, report["stages"], volume, True)
     write_report(path, report)
     print(f"{path}: version {version} is complete")
 

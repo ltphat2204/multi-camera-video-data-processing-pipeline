@@ -3,10 +3,20 @@ import os
 import subprocess
 
 import pytest
-from conftest import git, run_pipeline
-from test_release import digest, edit, read_manifest, release_dir, run_release, verdicts
+from conftest import git, list_videos, run_pipeline
+from test_frames import make_video
+from test_release import (
+    digest,
+    edit,
+    read_manifest,
+    read_table,
+    release_dir,
+    run_release,
+    verdicts,
+)
 
 STAGES = ["frames build", "temporal build", "visual build", "release build", "release check"]
+MEASURES = ["wall_s", "frames_per_s", "video_hours_per_hour", "peak_rss_bytes", "written_bytes"]
 
 
 def read_report(repo, output_dir="outputs"):
@@ -69,10 +79,88 @@ def test_report_identifies_the_run_and_its_stages(pipeline_repo):
     }
     # The QA stages exit 1 because of the bad samples
     outcomes = ["completed_with_errors"] * 3 + ["completed"] * 2
-    assert report["stages"] == [
-        {"stage": stage, "outcome": outcome} for stage, outcome in zip(STAGES, outcomes)
+    assert [(stage["stage"], stage["outcome"]) for stage in report["stages"]] == [
+        *zip(STAGES, outcomes)
     ]
     assert report["stopped"] is None
+
+
+def test_report_summarises_the_qa_of_the_release(pipeline_repo):
+    qa = read_report(pipeline_repo)["qa"]
+
+    assert qa["samples"] == 5
+    assert qa["samples_by_status"] == {"pass": 2, "review": 0, "fail": 2, "no_verdict": 1}
+    # take_b: cam01 has no PTS, cam02 is not a video, so neither has a frame to compare
+    assert qa["findings_by_type"] == {"missing_camera": 2, "missing_pts": 1, "unreadable": 1}
+    assert qa["excluded"] == read_manifest(pipeline_repo)["excluded"]
+
+
+def test_finding_of_a_pair_is_counted_once_in_the_report(release_repo):
+    uris = ["data/raw/take_a/cam01.mp4", "data/raw/take_a/cam02.mp4"]
+    (release_repo / uris[1]).unlink()
+    make_video(release_repo / uris[1], "-t", "0.5")
+    list_videos(release_repo, *uris)
+
+    result = run_pipeline(release_repo, "1.0.0", commit_config(release_repo))
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    events = read_table(release_repo, "qa_events").to_pylist()
+    assert [(row["type"], row["camera_id"]) for row in events] == [
+        ("missing_coverage", "cam01"),
+        ("missing_coverage", "cam02"),
+    ]
+    assert read_report(release_repo)["qa"]["findings_by_type"] == {"missing_coverage": 1}
+
+
+def test_report_measures_every_stage_and_the_whole_run(pipeline_repo):
+    report = read_report(pipeline_repo)
+    performance = report["performance"]
+
+    # Four videos were decoded, 10 frames each; the raw H.264 one declares no duration
+    assert performance["frames"] == 40
+    assert performance["video_s"] == 3.0
+    assert performance["samples_without_duration"] == 1
+    whole = performance["pipeline"]
+    assert list(whole) == MEASURES
+    for stage in report["stages"]:
+        assert list(stage) == ["stage", "outcome", *MEASURES]
+        assert all(stage[name] > 0 for name in MEASURES[:3])
+        assert stage["peak_rss_bytes"] is None if os.name != "nt" else stage["peak_rss_bytes"] > 0
+    assert whole["wall_s"] >= sum(stage["wall_s"] for stage in report["stages"])
+    assert whole["frames_per_s"] == pytest.approx(40 / whole["wall_s"])
+    assert whole["video_hours_per_hour"] == pytest.approx(3 / whole["wall_s"])
+    peaks = [stage["peak_rss_bytes"] for stage in report["stages"]]
+    assert whole["peak_rss_bytes"] == (max(peaks) if os.name == "nt" else None)
+
+    outputs = pipeline_repo / "outputs"
+    written = {
+        "frames build": ["frames.csv", "streams.json", "frames_report.json", "contact_sheets"],
+        "temporal build": ["alignment.csv", "temporal_report.json", "frame_diffs.csv"],
+        "visual build": ["visual_scores.csv", "visual_report.json", "visual_contact_sheets"],
+        "release build": ["releases"],
+        "release check": [],
+    }
+    sizes = {
+        stage: sum(
+            file.stat().st_size
+            for name in names
+            for file in [outputs / name, *(outputs / name).rglob("*")]
+            if file.is_file()
+        )
+        for stage, names in written.items()
+    }
+    assert {stage["stage"]: stage["written_bytes"] for stage in report["stages"]} == sizes
+    assert whole["written_bytes"] == sum(sizes.values())
+
+
+def test_report_describes_the_machine_and_the_limits_of_the_measures(pipeline_repo):
+    report = read_report(pipeline_repo)
+
+    machine = {"platform", "processor", "physical_cpus", "logical_cpus", "memory_bytes"}
+    assert report["environment"].keys() == machine | {"versions"}
+    assert report["environment"]["versions"] == read_manifest(pipeline_repo)["versions"]
+    assert "not controlled" in report["measurement"]["file_cache"]
+    assert "FFprobe" in report["measurement"]["peak_rss"]
 
 
 def test_every_stage_runs_again_in_another_output_dir(release_repo):
@@ -93,6 +181,13 @@ def test_every_stage_runs_again_in_another_output_dir(release_repo):
 
 BUILD = "    rows, reports, differences = [], [], []"  # In temporal build
 STOPS = {
+    "first stage": (
+        "frames",
+        "    streams, frames, sheets, errors = [], [], {}, []",
+        "    sys.exit('No space left')",
+        0,
+        "No space left",
+    ),
     "message": ("temporal", BUILD, "    sys.exit('No space left')", 1, "No space left"),
     "exception": ("temporal", BUILD, "    raise RuntimeError('broken')", 1, "RuntimeError: broken"),
     "killed": ("temporal", BUILD, "    import os; os._exit(1)", 1, "terminated"),
@@ -126,6 +221,21 @@ def test_stopped_stage_stops_the_pipeline_without_a_release(release_repo, case):
     assert report["stopped"]["stage"] == STAGES[position]
     assert reason in report["stopped"]["reason"]
     assert STAGES[position] in result.stderr and reason in result.stderr
+
+    *finished, stopped = report["stages"]
+    whole = report["performance"]["pipeline"]
+    assert all(stage[name] > 0 for stage in finished for name in MEASURES[:3])
+    # A rate of a stage that did not read every frame would mean nothing
+    for measures in (stopped, whole):
+        assert measures["wall_s"] > 0
+        assert measures["frames_per_s"] is measures["video_hours_per_hour"] is None
+    assert whole["written_bytes"] == sum(stage["written_bytes"] for stage in report["stages"])
+    if case == "killed":
+        assert stopped["peak_rss_bytes"] is whole["peak_rss_bytes"] is None
+    # The files of the earlier run say nothing about this one
+    assert report["performance"]["frames"] == (30 if finished else None)
+    assert report["qa"] is None
+    assert report["environment"] and report["measurement"]
 
 
 def existing_version(repo):

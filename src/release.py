@@ -117,6 +117,16 @@ def describe(path):
     return {"bytes": path.stat().st_size, "sha256": file_digest(path, "sha256")}
 
 
+def tool_versions(tools):
+    """Return the versions of everything that makes the results; tools is of require_tools()."""
+    return (
+        {"python": platform.python_version()}
+        | {name: library_version(name) for name in LIBRARIES}
+        | {"av_ffmpeg": av.ffmpeg_version_info}
+        | tools
+    )
+
+
 def build(version, inventory, output_dir, subset, pipeline_config, expected_commit):
     release = new_release(version, output_dir)
     if not (subset or pipeline_config):
@@ -152,10 +162,7 @@ def build(version, inventory, output_dir, subset, pipeline_config, expected_comm
             "configs": {path: file_digest(path, "sha256") for path in configs},
             "inputs": {"inventory.csv": file_digest(inventory, "sha256")}
             | {path.name: file_digest(path, "sha256") for path in results},
-            "versions": {"python": platform.python_version()}
-            | {name: library_version(name) for name in LIBRARIES}
-            | {"av_ffmpeg": av.ffmpeg_version_info}
-            | tools,
+            "versions": tool_versions(tools),
             "excluded": [
                 {"take_id": take_id, "camera_id": camera_id, "reason": reason}
                 for (take_id, camera_id), (reason, _) in excluded.items()
