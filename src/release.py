@@ -13,7 +13,7 @@ import av
 import pyarrow as pa
 import pyarrow.parquet as pq
 
-from src.inventory import file_digest, in_data_root, load_inventory
+from src.inventory import file_digest, find_file_error, in_data_root, load_inventory
 from src.release_check import check
 from src.release_tables import STAGES, TEMPORAL_CONFIG, VISUAL_CONFIG, load_tables
 from src.schema import SCHEMA_VERSION, arrow_schema, data_dictionary
@@ -52,22 +52,26 @@ def committed_head():
     return git("rev-parse", "HEAD")
 
 
-def check_videos(rows):
+def find_excluded(rows):
+    """Return {sample: (reason, detail)} of the videos that are lost or changed."""
+    excluded = {}
     for row in rows:
         sample, uri = f"{row['take_id']}/{row['camera_id']}", row["uri"]
         if not in_data_root(uri):
             sys.exit(f"{sample}: URI must be relative and inside the data root: {uri}")
         try:
-            sha256 = file_digest(uri, "sha256")
+            error = find_file_error(row)
         except OSError as error:
             sys.exit(f"{sample}: cannot read {uri}: {error.strerror}")
-        if sha256 != row["sha256"]:
-            sys.exit(f"{sample}: SHA-256 of {uri} differs from the inventory")
+        if error:
+            excluded[row["take_id"], row["camera_id"]] = error
+    return excluded
 
 
 def check_order(inventory, rows, output_dir):
     """Exit when a result is missing or older than a file its stage read."""
-    source = [Path(inventory), *(Path(row["uri"]) for row in rows)]
+    videos = [Path(row["uri"]) for row in rows]
+    source = [Path(inventory), *(video for video in videos if video.is_file())]
     timesync = []
     # The first camera of each take, as temporal build does
     for take_id, uri in {row["take_id"]: row["uri"] for row in reversed(rows)}.items():
@@ -103,10 +107,12 @@ def build(version, inventory, output_dir):
     commit = committed_head()
     tools = require_tools()
     rows = load_inventory(inventory)
-    check_videos(rows)
+    excluded = find_excluded(rows)
+    if len(excluded) == len(rows):
+        sys.exit(f"Nothing to release: every sample is excluded, all {len(rows)} lost or changed")
     check_order(inventory, rows, output_dir)
     tables = {}
-    for name, table_rows in load_tables(rows, output_dir).items():
+    for name, table_rows in load_tables(rows, output_dir, excluded).items():
         try:
             tables[name] = pa.Table.from_pylist(table_rows, arrow_schema(name))
         except (ValueError, TypeError, OverflowError) as error:
@@ -131,6 +137,10 @@ def build(version, inventory, output_dir):
             | {name: library_version(name) for name in LIBRARIES}
             | {"av_ffmpeg": av.ffmpeg_version_info}
             | tools,
+            "excluded": [
+                {"take_id": take_id, "camera_id": camera_id, "reason": reason}
+                for (take_id, camera_id), (reason, _) in excluded.items()
+            ],
             "files": {},
         }
         release.parent.mkdir(exist_ok=True)
@@ -153,6 +163,8 @@ def build(version, inventory, output_dir):
             staging.rename(release)
     except OSError as error:
         sys.exit(f"Cannot build {release}: {error}")
+    for sample, (reason, detail) in excluded.items():
+        print(f"{'/'.join(sample)}: excluded: {reason}: {detail}")
     for name, table in tables.items():
         print(f"{release / name}.parquet: {len(table)} rows")
     print(f"{release}: version {version}")

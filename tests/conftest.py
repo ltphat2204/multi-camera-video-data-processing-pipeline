@@ -17,13 +17,18 @@ def git(repo, *command):
     )
 
 
-def run_stages(repo, *uris):
-    """List these videos, data/raw/<take>/<camera>.*, and run every stage on them."""
+def run_stages(repo, *uris, damage=None):
+    """List these videos, data/raw/<take>/<camera>.*, and run every stage on them.
+
+    damage() runs in between, to change videos after their checksum is listed.
+    """
     lines = ["take_id,camera_id,uri,sha256"]
     for uri in uris:
         sha256 = hashlib.sha256((repo / uri).read_bytes()).hexdigest()
         lines.append(f"{uri.split('/')[2]},{uri.split('/')[3][:5]},{uri},{sha256}")
     (repo / "data/inventory.csv").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    if damage:
+        damage()
     for stage in ("frames", "temporal", "visual"):
         command = [sys.executable, "-m", f"src.{stage}", "build"]
         result = subprocess.run(command, cwd=repo, capture_output=True, text=True)

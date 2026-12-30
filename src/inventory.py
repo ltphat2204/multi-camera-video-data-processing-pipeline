@@ -128,16 +128,26 @@ def in_data_root(uri):
     return not path.anchor and ".." not in path.parts
 
 
-def find_error(row):
-    """Return the first (reason, detail) that makes a sample invalid, or None."""
+def find_file_error(row):
+    """Return the (reason, detail) of a lost or changed file, or None.
+
+    Raises OSError when the file cannot be read.
+    """
     uri = row["uri"]
     if not Path(uri).is_file():
         return "missing_file", f"Video not found: {uri}"
+    sha256 = file_digest(uri, "sha256")
+    if sha256 != row["sha256"]:
+        return "checksum_mismatch", f"SHA-256 of {uri} is {sha256}"
+    return None
+
+
+def find_error(row):
+    """Return the first (reason, detail) that makes a sample invalid, or None."""
     try:
-        sha256 = file_digest(uri, "sha256")
-        if sha256 != row["sha256"]:
-            return "checksum_mismatch", f"SHA-256 of {uri} is {sha256}"
-        check_video(uri)
+        if error := find_file_error(row):
+            return error
+        check_video(row["uri"])
     except (OSError, ValueError) as error:
         return "unreadable", str(error)
     return None
