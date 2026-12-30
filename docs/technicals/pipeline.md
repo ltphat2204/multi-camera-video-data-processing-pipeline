@@ -75,7 +75,55 @@ Parquet chỉ giống từng byte khi cùng phiên bản PyArrow. Nếu hai bả
 | `git_commit` | Commit của mã và cấu hình |
 | `config`, `subset` | Đường dẫn cấu hình pipeline và cấu hình tập con (null nếu không khai báo) |
 | `inventory` | `path` và `sha256` của inventory |
-| `stages` | Các bước đã chạy, theo thứ tự: `stage` và `outcome`. `outcome` là `completed`, `completed_with_errors` (đủ kết quả, bước trả exit 1 vì có mẫu lỗi hoặc phát hiện) hoặc `stopped` |
+| `stages` | Các bước đã chạy, theo thứ tự: `stage` và `outcome`. `outcome` là `completed`, `completed_with_errors` (đủ kết quả, bước trả exit 1 vì có mẫu lỗi hoặc phát hiện) hoặc `stopped`. Kèm các [số đo](#hiệu-năng) của bước |
 | `stopped` | `stage` và `reason` của bước dừng; null nếu không dừng |
+| `environment` | `platform` (hệ điều hành), `processor` (CPU), `physical_cpus` và `logical_cpus` (số nhân vật lý và logic), `memory_bytes` (RAM của máy), `versions` (phiên bản công cụ, như trong Manifest phát hành) |
+| `measurement` | Giới hạn của cách đo: `file_cache` và `peak_rss` |
+| `performance` | [Số đo của cả lần chạy](#hiệu-năng); null khi `status` là `running` |
+| `qa` | [Tóm tắt QA](#qa); null nếu không có bản phát hành |
+
+### QA
+
+Đếm từ bản phát hành sau khi nó qua kiểm tra, nên không gồm mẫu bị loại, trừ `excluded`.
+
+| Trường | Ý nghĩa |
+| --- | --- |
+| `samples` | Số mẫu trong bản phát hành |
+| `samples_by_status` | Số mẫu theo Kết luận QA: `pass`, `review`, `fail`, và `no_verdict` khi không có kết luận (`qa_status` trống). Không có kết luận không phải là pass |
+| `findings_by_type` | Số phát hiện theo loại; phát hiện của một cặp camera đếm một lần. Loại không có phát hiện nào thì không được liệt kê |
+| `excluded` | Các mẫu bị loại và lý do, như trong Manifest phát hành |
+
+### Hiệu năng
+
+Báo cáo chỉ đo, mỗi bước một lần. `performance` ghi lượng video của lần chạy:
+
+| Trường | Ý nghĩa |
+| --- | --- |
+| `frames` | Số frame trong Manifest frame, tức mọi frame `frames build` giải mã được từ mọi mẫu |
+| `video_s` | Tổng thời lượng khai báo, tính bằng giây, của các **mẫu** cho ra ít nhất một frame. Take một phút có bốn camera là bốn phút. Mẫu không khai báo thời lượng không được cộng; null nếu có frame mà không mẫu nào khai báo |
+| `samples_without_duration` | Số mẫu có frame nhưng không khai báo thời lượng. Lớn hơn 0 thì `video_s` và giờ video/giờ thấp hơn thực tế |
+| `pipeline` | Các số đo dưới đây, của cả lần chạy |
+
+`frames`, `video_s` và `samples_without_duration` là null khi `frames build` bị dừng.
+
+| Số đo | Của một bước | Của cả lần chạy (`performance.pipeline`) |
+| --- | --- | --- |
+| `wall_s` | Thời gian thực, tính bằng giây, từ lúc tạo tiến trình của bước đến lúc nó kết thúc, gồm cả nạp thư viện | Từ khi `run` bắt đầu, gồm cả kiểm tra đầu vào và phần pipeline tự đo, đến khi kết thúc bước cuối và tóm tắt QA. Lớn hơn tổng của các bước |
+| `frames_per_s` | `performance.frames` chia cho `wall_s` của bước | `performance.frames` chia cho `wall_s` của cả lần chạy |
+| `video_hours_per_hour` | `performance.video_s` chia cho `wall_s` của bước: số giờ video xử lý được trong một giờ. 1 là bằng tốc độ phát của một camera | `performance.video_s` chia cho `wall_s` của cả lần chạy |
+| `peak_rss_bytes` | RAM đỉnh, đo bên trong tiến trình của chính bước đó, gồm cả thư viện đã nạp | RAM đỉnh lớn nhất trong các bước, vì các bước chạy lần lượt; không gồm tiến trình điều phối |
+| `written_bytes` | Tổng kích thước các file trong thư mục kết quả được tạo mới hoặc ghi lại, đo khi bước kết thúc. Không gồm file tạm đã xóa và báo cáo này | Tổng của các bước |
+
+Mọi bước dùng chung một tử số, kể cả bước đọc bảng thay vì giải mã video, nên có thể so các bước với nhau. Một frame được nhiều bước đọc vẫn chỉ tính một lần trong số đo của cả lần chạy.
+
+Khi pipeline dừng, các bước đã xong vẫn có đủ số đo. Bước bị dừng và cả lần chạy có `frames_per_s` và `video_hours_per_hour` là null, vì không biết chúng đã xử lý bao nhiêu frame; các số đo còn lại tính đến lúc dừng. Bước bị tắt giữa chừng không trả được RAM đỉnh, nên `peak_rss_bytes` của nó và của cả lần chạy là null.
+
+Giới hạn khi so sánh:
+
+- Cache của hệ điều hành không được kiểm soát: bước sau, hoặc lần chạy sau, có thể đọc video nhanh hơn vì file đã nằm trong cache.
+- RAM đỉnh không gồm các tiến trình FFprobe mà bước gọi, và chỉ đo được trên Windows; trên hệ điều hành khác là null.
+- Thời lượng khai báo của video bị cắt cụt có thể dài hơn phần giải mã được.
+- File do chương trình khác ghi vào thư mục kết quả trong lúc chạy cũng được tính vào `written_bytes`.
+- Chỉ so số đo giữa các lần chạy có cùng `environment` và cùng inventory.
 
 Báo cáo chứa checksum của inventory: chỉ giữ trên máy, không commit, không đính kèm vào issue hay PR.
