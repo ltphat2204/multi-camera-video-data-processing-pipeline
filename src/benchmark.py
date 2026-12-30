@@ -39,6 +39,12 @@ MODES = {
 }
 
 
+def peak_rss_bytes():
+    """Return the peak RAM of this process so far, or None where it cannot be measured."""
+    # shortcut: peak_wset exists on Windows only, use getrusage to run elsewhere
+    return getattr(psutil.Process().memory_info(), "peak_wset", None)
+
+
 def measure(video, mode):
     """Read a whole video once; runs in its own process so that peak RAM is its own."""
     first = last = None
@@ -58,8 +64,7 @@ def measure(video, mode):
         "first_timestamp_s": first,
         "last_timestamp_s": last,
         "decode_s": decode_s,
-        # shortcut: peak_wset exists on Windows only, use getrusage to run elsewhere
-        "peak_rss_bytes": psutil.Process().memory_info().peak_wset,
+        "peak_rss_bytes": peak_rss_bytes(),
     }
 
 
