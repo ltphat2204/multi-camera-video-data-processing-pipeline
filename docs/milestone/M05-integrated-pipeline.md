@@ -29,6 +29,6 @@ Hoàn thiện pipeline local có thể chạy lại, tạo sản phẩm độc l
 
 ## Kiểm chứng đầu ra
 
-- [ ] Chạy pipeline end-to-end từ cấu hình.
-- [ ] Kiểm chứng tính đầy đủ, xử lý lỗi và khả năng tái lập.
-- [ ] P02 đọc được manifest mà không phải sửa mã nội bộ P01.
+- [x] Chạy pipeline end-to-end từ cấu hình.
+- [x] Kiểm chứng tính đầy đủ, xử lý lỗi và khả năng tái lập.
+- [x] P02 đọc được manifest mà không phải sửa mã nội bộ P01.

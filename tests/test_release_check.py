@@ -64,6 +64,27 @@ def test_intact_release_passes_and_nothing_is_written(released):
     assert contents(released / "outputs") == before
 
 
+def test_release_from_before_excluded_samples_passes(released):
+    edit_json(release_dir(released, "1.0.0") / "manifest.json", lambda m: m.pop("excluded"))
+
+    result = run_release(released, "check", "1.0.0")
+
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def test_excluded_sample_in_the_recordings_is_reported(released):
+    excluded = [
+        {"take_id": "take_a", "camera_id": "cam02", "reason": "missing_file"},
+        {"take_id": "take_a", "camera_id": "cam09", "reason": "missing_file"},
+    ]
+    path = release_dir(released, "1.0.0") / "manifest.json"
+    edit_json(path, lambda m: m.update(excluded=excluded))
+
+    [problem] = problems(released)
+
+    assert "take_a/cam02" in problem and "excluded" in problem
+
+
 def test_every_changed_or_missing_file_is_reported_at_once(released):
     release = release_dir(released, "1.0.0")
     (release / "frames.parquet").write_bytes(b"not a table")
@@ -186,6 +207,11 @@ def test_uri_outside_the_data_root_is_reported_and_not_read(released):
         lambda m: m["files"]["data_dictionary.md"].update(sha256=None),
         lambda m: m.update(schema_version=True),
         lambda m: m.pop("git_commit"),
+        lambda m: m.update(excluded=None),
+        lambda m: m.update(excluded={}),
+        lambda m: m.update(excluded=["take_a/cam09"]),
+        lambda m: m.update(excluded=[{"take_id": "take_a", "camera_id": "cam09"}]),
+        lambda m: m.update(excluded=[{"take_id": "take_a", "camera_id": 9, "reason": "x"}]),
     ],
 )
 def test_malformed_manifest_stops_the_check(released, change):

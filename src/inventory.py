@@ -9,6 +9,8 @@ from pathlib import Path, PurePosixPath, PureWindowsPath
 from src.smoke import check_video, load_config, require_tools
 
 COLUMNS = ["take_id", "camera_id", "uri", "sha256"]
+# Why find_file_error() rejects a file, whatever it contains
+FILE_ERRORS = MISSING_FILE, CHECKSUM_MISMATCH = "missing_file", "checksum_mismatch"
 
 
 def file_digest(path, algorithm):
@@ -128,16 +130,26 @@ def in_data_root(uri):
     return not path.anchor and ".." not in path.parts
 
 
-def find_error(row):
-    """Return the first (reason, detail) that makes a sample invalid, or None."""
+def find_file_error(row):
+    """Return the (reason, detail) of a lost or changed file, or None.
+
+    Raises OSError when the file cannot be read.
+    """
     uri = row["uri"]
     if not Path(uri).is_file():
-        return "missing_file", f"Video not found: {uri}"
+        return MISSING_FILE, f"Video not found: {uri}"
+    sha256 = file_digest(uri, "sha256")
+    if sha256 != row["sha256"]:
+        return CHECKSUM_MISMATCH, f"SHA-256 of {uri} is {sha256}"
+    return None
+
+
+def find_error(row):
+    """Return the first (reason, detail) that makes a sample invalid, or None."""
     try:
-        sha256 = file_digest(uri, "sha256")
-        if sha256 != row["sha256"]:
-            return "checksum_mismatch", f"SHA-256 of {uri} is {sha256}"
-        check_video(uri)
+        if error := find_file_error(row):
+            return error
+        check_video(row["uri"])
     except (OSError, ValueError) as error:
         return "unreadable", str(error)
     return None

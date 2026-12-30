@@ -59,6 +59,20 @@ Kiểm tra công cụ, thư viện và giải mã frame đầu của hai video t
 uv run python -m src.smoke --config configs/smoke.yaml
 ```
 
+[Chạy cả pipeline](docs/technicals/pipeline.md), từ inventory đến bản phát hành đã kiểm tra, sau khi đã commit mã và cấu hình:
+
+```
+uv run python -m src.pipeline run 1.0.0 --config configs/pipeline.yaml
+```
+
+Lệnh trả exit 0 khi bản phát hành đã tạo và qua kiểm tra, kể cả khi có mẫu lỗi; exit 1 khi bị từ chối hoặc phải dừng. Báo cáo của lần chạy nằm ở `outputs/pipeline_report.json`. Các lệnh xử lý và đóng gói dưới đây chạy riêng từng bước.
+
+[Đối chiếu](docs/technicals/pipeline.md#chạy-lại-và-đối-chiếu) bản phát hành của hai lần chạy; exit 0 khi kết quả giống nhau, exit 1 khi khác hoặc có thư mục không hợp lệ:
+
+```
+uv run python -m src.pipeline compare outputs/releases/1.0.0 outputs/again/releases/1.0.0
+```
+
 Xử lý dữ liệu, theo thứ tự:
 
 ```
@@ -76,7 +90,7 @@ Lệnh trả exit 1 khi có mẫu lỗi, sai lệch hoặc phát hiện mức `e
 uv run python -m src.release build 1.0.0
 ```
 
-Bản phát hành nằm trong `outputs/releases/1.0.0/`. Lệnh trả exit 0 kể cả khi có mẫu lỗi vì Kết luận QA nằm trong dữ liệu, và exit 1 khi từ chối đóng gói. Bản phát hành chứa checksum và số đo của dataset: chỉ giữ trên máy.
+Bản phát hành nằm trong `outputs/releases/1.0.0/`. Mẫu có file bị mất hoặc sai checksum bị [loại khỏi bản phát hành](docs/technicals/release.md#mẫu-bị-loại) và được ghi vào Manifest phát hành; mẫu lỗi khác vẫn nằm trong đó kèm Kết luận QA. Lệnh trả exit 0 trong cả hai trường hợp, và exit 1 khi từ chối đóng gói. Bản phát hành chứa checksum và số đo của dataset: chỉ giữ trên máy.
 
 [Kiểm tra](docs/technicals/release.md#kiểm-tra) một bản phát hành còn nguyên vẹn hay không; lệnh in mọi sai lệch và trả exit 1 khi có:
 
@@ -117,7 +131,9 @@ uv run pytest
 - [Giải mã và Manifest frame](docs/technicals/frames.md): file kết quả, mã lỗi, contact sheet, benchmark.
 - [QA thời gian](docs/technicals/temporal.md): quy tắc ghép camera, loại phát hiện, timesync, đứng hình, giới hạn.
 - [QA hình ảnh](docs/technicals/visual.md): điểm từng frame, phát hiện phơi sáng, mờ và che khuất, kết luận từng camera, contact sheet của phát hiện.
+- [Pipeline](docs/technicals/pipeline.md): cấu hình, điều kiện chạy, khi nào dừng, đối chiếu hai lần chạy, báo cáo của lần chạy.
 - [Bản phát hành](docs/technicals/release.md): cấu trúc, điều kiện đóng gói, kiểm tra, quy tắc tăng phiên bản, giới hạn.
+- [Hợp đồng bàn giao](docs/technicals/handoff.md): các trường mà project khác cần, QA status, thời gian, chương trình đọc mẫu.
 - [Thử bản phát hành qua S3](docs/technicals/s3.md): chạy server trên máy, các bước kiểm tra, giới hạn.
 - [So sánh CSV và Parquet](docs/technicals/storage_benchmark.md): cách đo, cách đọc kết quả, giới hạn.
 - [Tập đối chứng và đánh giá](docs/technicals/evaluation.md): cách tạo lỗi, nhãn, quy trình chọn ngưỡng.
@@ -131,4 +147,4 @@ uv run pytest
 - [x] [M02: Multi-Camera Ingestion & Temporal Integrity](docs/milestone/M02-temporal-integrity.md)
 - [x] [M03: Visual Quality Assessment](docs/milestone/M03-visual-quality.md)
 - [x] [M04: Dataset Storage & Packaging](docs/milestone/M04-storage-packaging.md)
-- [ ] [M05: Integrated Pipeline & Benchmark](docs/milestone/M05-integrated-pipeline.md)
+- [x] [M05: Integrated Pipeline & Benchmark](docs/milestone/M05-integrated-pipeline.md)

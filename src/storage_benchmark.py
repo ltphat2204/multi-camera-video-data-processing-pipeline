@@ -117,6 +117,15 @@ def measure(table, directory):
     }
 
 
+def describe_machine():
+    return {
+        "platform": platform.platform(),
+        "processor": platform.processor(),
+        "logical_cpus": os.cpu_count(),
+        "memory_bytes": psutil.virtual_memory().total,
+    }
+
+
 def benchmark(version, output_dir):
     source = output_dir / "releases" / version / "frames.parquet"
     try:
@@ -150,14 +159,8 @@ def benchmark(version, output_dir):
     report = {
         "dataset_version": version,
         "table": "frames",
-        "environment": {
-            "platform": platform.platform(),
-            "processor": platform.processor(),
-            "logical_cpus": os.cpu_count(),
-            "memory_bytes": psutil.virtual_memory().total,
-            "python": platform.python_version(),
-            "pyarrow": pa.__version__,
-        },
+        "environment": describe_machine()
+        | {"python": platform.python_version(), "pyarrow": pa.__version__},
         "repeats": REPEATS,
         "file_cache": FILE_CACHE,
         "two_columns": TWO_COLUMNS,

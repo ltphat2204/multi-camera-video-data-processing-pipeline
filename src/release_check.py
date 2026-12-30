@@ -22,6 +22,7 @@ MANIFEST_FIELDS = {
     "versions": dict,
     "files": dict,
 }
+EXCLUDED_FIELDS = {"take_id": str, "camera_id": str, "reason": str}
 TABLE_FIELDS = {"rows": int, "bytes": int, "sha256": str}
 FILES = {f"{name}.parquet": TABLE_FIELDS for name in TABLES} | {
     "data_dictionary.md": {"bytes": int, "sha256": str}
@@ -55,6 +56,12 @@ def load_manifest(path):
     if not has_fields(manifest, MANIFEST_FIELDS):
         fields = ", ".join(f"{name} ({kind.__name__})" for name, kind in MANIFEST_FIELDS.items())
         sys.exit(f"Invalid {path}: needs {fields}")
+    # Releases made before samples could be excluded do not have this field
+    excluded = manifest.setdefault("excluded", [])
+    if type(excluded) is not list or not all(
+        has_fields(entry, EXCLUDED_FIELDS) for entry in excluded
+    ):
+        sys.exit(f"Invalid {path}: each entry of excluded needs {', '.join(EXCLUDED_FIELDS)}")
     if manifest["files"].keys() != FILES.keys():
         sys.exit(f"Invalid {path}: files must be {', '.join(FILES)}")
     for name, fields in FILES.items():
@@ -142,6 +149,17 @@ def check_references(tables):
             yield f"{name}.parquet: {'/'.join(columns)} {value} is not in {target}.parquet"
 
 
+def check_excluded(tables, excluded):
+    rows = pick(tables, "recordings", SAMPLE)
+    if rows is None:
+        return
+    samples = {tuple(row.values()) for row in rows.to_pylist()}
+    for entry in excluded:
+        sample = entry["take_id"], entry["camera_id"]
+        if sample in samples:
+            yield f"recordings.parquet: {'/'.join(sample)} is excluded in the release manifest"
+
+
 def check_videos(tables):
     rows = pick(tables, "recordings", [*SAMPLE, "uri", "sha256"])
     if rows is None:
@@ -163,9 +181,8 @@ def check_videos(tables):
                 yield f"{sample}: SHA-256 of {uri} is {sha256}, not {row['sha256']}"
 
 
-def find_problems(release, version, manifest):
-    if manifest["dataset_version"] != version:
-        yield f"{MANIFEST}: dataset_version is {manifest['dataset_version']}, not {version}"
+def find_content_problems(release, manifest):
+    """Yield the problems found without the version or the videos; return the tables."""
     if manifest["schema_version"] != SCHEMA_VERSION:
         yield f"{MANIFEST}: schema_version is {manifest['schema_version']}, not {SCHEMA_VERSION}"
 
@@ -194,6 +211,14 @@ def find_problems(release, version, manifest):
             yield f"{path.name}: {difference}"
     yield from check_keys(tables)
     yield from check_references(tables)
+    yield from check_excluded(tables, manifest["excluded"])
+    return tables
+
+
+def find_problems(release, version, manifest):
+    if manifest["dataset_version"] != version:
+        yield f"{MANIFEST}: dataset_version is {manifest['dataset_version']}, not {version}"
+    tables = yield from find_content_problems(release, manifest)
     yield from check_videos(tables)
 
 

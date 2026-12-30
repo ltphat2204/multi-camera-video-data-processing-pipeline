@@ -1,0 +1,4 @@
+inventory: data/inventory.csv
+output_dir: outputs
+# Optional: the samples of the inventory must be exactly these
+subset: configs/subset.yaml

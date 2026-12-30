@@ -6,7 +6,9 @@
 uv run python -m src.release build 1.0.0
 ```
 
-Lệnh nhận `--inventory` và `--output-dir` như các lệnh trên, đọc kết quả trong thư mục đó và ghi vào `<output-dir>/releases/<phiên bản>/` (mặc định `outputs/releases/`). Mọi mẫu trong inventory đều có trong bản phát hành, kể cả mẫu lỗi, và lệnh vẫn trả exit 0.
+Lệnh nhận `--inventory` và `--output-dir` như các lệnh trên, đọc kết quả trong thư mục đó và ghi vào `<output-dir>/releases/<phiên bản>/` (mặc định `outputs/releases/`). Mẫu không đọc được hoặc có Kết luận QA là `fail` vẫn nằm trong bản phát hành. Chỉ [mẫu bị loại](#mẫu-bị-loại) là không có. Lệnh vẫn trả exit 0 trong cả hai trường hợp.
+
+`--subset-config` chọn cấu hình tập con được ghi vào Manifest phát hành, mặc định `configs/subset.yaml`; lệnh không đối chiếu nó với inventory. [`pipeline run`](pipeline.md) có đối chiếu, và gọi lệnh này với hai tùy chọn nữa: `--pipeline-config` ghi thêm hash của cấu hình pipeline (khi đó không có tập con mặc định), `--expected-commit` từ chối đóng gói nếu commit đã khác.
 
 ## Cấu trúc
 
@@ -34,10 +36,24 @@ Schema được khai báo một lần trong [`src/schema.py`](../../src/schema.p
 | `git_commit` | Commit của mã dùng để đóng gói |
 | `source` | Tên và phiên bản của nguồn |
 | `timestamp_convention` | `timestamp_s` là thời điểm trình chiếu tính bằng giây, không phải thời điểm ghi |
-| `configs` | SHA-256 của `configs/subset.yaml`, `configs/temporal.yaml` và `configs/visual.yaml` |
+| `configs` | SHA-256 của cấu hình tập con đã dùng, `configs/temporal.yaml` và `configs/visual.yaml`; bản phát hành do pipeline tạo có thêm cấu hình pipeline, và không có cấu hình tập con nếu pipeline không khai báo |
 | `inputs` | SHA-256 của inventory và từng file kết quả |
 | `versions` | Phiên bản Python, thư viện, FFmpeg và FFprobe; `av_ffmpeg` là FFmpeg đi kèm PyAV |
+| `excluded` | Các [mẫu bị loại](#mẫu-bị-loại); danh sách rỗng khi không có. Bản phát hành cũ có thể không có trường này |
 | `files` | Dung lượng (`bytes`) và `sha256` của từng bảng và data dictionary; bảng có thêm số dòng (`rows`) |
+
+## Mẫu bị loại
+
+Mẫu có file bị mất hoặc sai checksum lúc giải mã không có dòng nào trong cả bốn bảng, gồm cả phát hiện và dòng ghép của nó. Lệnh in từng mẫu bị loại và ghi vào `excluded` của Manifest phát hành: `take_id`, `camera_id` và `reason`.
+
+| `reason` | Ý nghĩa |
+| --- | --- |
+| `missing_file` | Không có file ở `uri` |
+| `checksum_mismatch` | SHA-256 của file khác inventory |
+
+Các camera còn lại của take giữ nguyên Kết luận QA: phát hiện của mẫu bị loại không tính cho chúng. Nếu take còn dưới hai camera có thời điểm trình chiếu thì [không có kết luận](#kết-luận-qa), trừ khi đã `fail`. Take không còn camera nào thì không có trong các bảng.
+
+Báo cáo của các bước QA vẫn gồm toàn bộ inventory, nên vẫn ghi mẫu bị loại là camera thiếu.
 
 ## Kết luận QA
 
@@ -117,7 +133,7 @@ Lệnh nhận `--output-dir`, chỉ đọc bản phát hành và video, không c
 
 | Đối tượng | Kiểm tra |
 | --- | --- |
-| Manifest phát hành | `dataset_version` đúng phiên bản được kiểm tra; `schema_version` đúng phiên bản của code |
+| Manifest phát hành | `dataset_version` đúng phiên bản được kiểm tra; `schema_version` đúng phiên bản của code; mẫu trong `excluded`, nếu có, không nằm trong `recordings` |
 | File | Đủ bốn bảng và data dictionary; dung lượng và SHA-256 đúng Manifest phát hành |
 | Bảng | Đọc được; số dòng đúng Manifest phát hành; tên, kiểu, thứ tự cột và cột nào được trống đúng khai báo |
 | Khóa | Không trùng. `alignment` có tối đa một dòng cho mỗi frame tham chiếu và camera |
@@ -145,8 +161,11 @@ Phiên bản do người phát triển đặt, dạng `MAJOR.MINOR.PATCH`:
 Lệnh in lý do đầu tiên, trả exit 1 và không để lại thư mục phiên bản khi:
 
 - Phiên bản sai dạng hoặc đã tồn tại.
-- `src/` hoặc `configs/` có thay đổi chưa commit, kể cả file mới.
-- `uri` là đường dẫn tuyệt đối hoặc có `..`; video thiếu hoặc sai SHA-256.
+- `src/` hoặc `configs/` có thay đổi chưa commit, kể cả file mới; hoặc cấu hình được chỉ định không được Git theo dõi.
+- Commit khác `--expected-commit`, nếu có tùy chọn này.
+- `uri` là đường dẫn tuyệt đối hoặc có `..`, hoặc có video không mở được để tính SHA-256.
+- Mọi mẫu đều bị loại.
+- Tình trạng file khác lúc giải mã: file bị mất hoặc bị đổi sau `frames build`, hoặc đã được khôi phục.
 - Ngưỡng trong báo cáo QA khác `configs/temporal.yaml` hoặc `configs/visual.yaml`. Lệnh so giá trị, nên checkout lại file cấu hình không ảnh hưởng.
 - File kết quả thiếu, sai cấu trúc, không khớp inventory hoặc Manifest frame, kể cả bảng ghép và phát hiện nhắc đến take, camera hoặc frame không có thật. `verdict` trong báo cáo hình ảnh phải khớp với phát hiện và lỗi của camera. Bước nào ghi `decode_error` cho mẫu thì được có ít dòng hơn Manifest frame; các cột của bước đó là null ở những frame còn lại.
 - File kết quả cũ hơn đầu vào của nó, theo thời điểm sửa file:
@@ -164,7 +183,7 @@ Các file được ghi vào thư mục tạm rồi mới đổi tên thành thư
 ## Giới hạn
 
 - Bản phát hành không tự đủ: cần thư mục gốc chứa video để dùng `uri`.
-- `git_commit` và `versions` là của bước đóng gói, không chứng minh các bước trước cũng chạy bằng mã và công cụ đó.
+- `git_commit` và `versions` là của bước đóng gói, không chứng minh các bước trước cũng chạy bằng mã và công cụ đó. Với bản phát hành do [pipeline](pipeline.md) tạo, commit được kiểm tra trước khi giải mã và lúc đóng gói.
 - Hai lần đóng gói cùng đầu vào cho ra các bảng giống hệt từng byte chỉ khi cùng phiên bản PyArrow.
 - Sao chép dữ liệu mà không giữ thời điểm sửa file có thể làm kết quả bị coi là cũ.
 

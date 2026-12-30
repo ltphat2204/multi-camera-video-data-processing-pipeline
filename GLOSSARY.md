@@ -108,6 +108,10 @@ _Avoid_: Điểm chất lượng, mẫu đạt
 Tập bảng, **Manifest phát hành** và tham chiếu video của một phiên bản dataset, không đổi sau khi phát hành.
 _Avoid_: Bản build, export, snapshot
 
+**Mẫu bị loại**:
+**Mẫu** có trong **Inventory** nhưng không được đưa vào **Bản phát hành** vì file bị mất hoặc sai checksum; được ghi lại kèm lý do. Mẫu không đọc được hoặc có **Kết luận QA** là fail thì không phải mẫu bị loại.
+_Avoid_: Mẫu lỗi, mẫu fail
+
 **Manifest phát hành**:
 Mô tả nội dung, nguồn gốc và checksum của một **Bản phát hành**. Khác với **Manifest nguồn** và **Manifest frame**.
 _Avoid_: Manifest, inventory

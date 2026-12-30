@@ -7,6 +7,7 @@ from fractions import Fraction
 from src import freeze, temporal, visual
 from src.check import load_entries, load_frames, read_csv
 from src.frames import COLUMNS as FRAME_COLUMNS
+from src.inventory import FILE_ERRORS
 from src.schema import STREAM
 
 TEMPORAL_CONFIG, VISUAL_CONFIG = "configs/temporal.yaml", "configs/visual.yaml"
@@ -206,7 +207,12 @@ def list_events(takes, errors, temporal_report, visual_report):
             if (take_id, camera) in errors
         ]
         for stage, report in (("temporal", temporal_report), ("visual", visual_report)):
-            events += [(stage, *found) for found in report.takes[take_id]["findings"]]
+            # Those of cameras not in takes are left out
+            events += [
+                (stage, named, cells)
+                for named, cells in report.takes[take_id]["findings"]
+                if set(named) <= set(cameras)
+            ]
         for stage, named, cells in events:
             event_id += 1
             rows += [
@@ -237,8 +243,12 @@ def incomplete_steps(timing_limit, timed, scored):
     return "; ".join(reasons) or None
 
 
-def load_tables(rows, output_dir):
-    """Return the rows of each table, or exit when the results do not agree."""
+def load_tables(rows, output_dir, excluded):
+    """Return the rows of each table, or exit when the results do not agree.
+
+    rows is the whole inventory, as the stages read it; excluded maps the samples to leave
+    out of the tables to their (reason, detail).
+    """
     paths = {name: output_dir / name for results, _ in STAGES for name in results}
     takes = {}
     for row in rows:
@@ -294,12 +304,15 @@ def load_tables(rows, output_dir):
             sys.exit(f"{paths['frames.csv']}: uri or stream_id of {name} does not match")
         if error and not (error.get("reason") and isinstance(error["reason"], str)):
             sys.exit(f"Invalid {paths['frames_report.json']}: no reason for {name}")
-        # The video is there and matches its checksum, so such an error is from before
-        if error and (
-            error.get("reason") in ("missing_file", "checksum_mismatch")
-            or error.get("decoded_frames") != len(sample_frames)
-        ):
+        if error and error.get("decoded_frames") != len(sample_frames):
             sys.exit(f"{paths['frames_report.json']}: the error of {name} is out of date")
+        # The file must still be as it was when the sample was decoded
+        reported = error["reason"] if error and error["reason"] in FILE_ERRORS else None
+        reason, detail = excluded.get(sample, (None, "the video matches its checksum"))
+        if reason != reported:
+            sys.exit(
+                f"{paths['frames_report.json']}: the result of {name} is out of date: {detail}"
+            )
         recordings.append((stream or {}) | row)
 
         expected = [(frame["frame_index"], frame["timestamp_s"]) for frame in sample_frames]
@@ -324,11 +337,18 @@ def load_tables(rows, output_dir):
         ]
 
     check_alignment(paths, alignment, temporal_report, takes, frames)
-    events = list_events(takes, errors, temporal_report, visual_report)
-    found = {sample: [] for sample in samples}
+    kept = {
+        take_id: [camera for camera in cameras if (take_id, camera) not in excluded]
+        for take_id, cameras in takes.items()
+    }
+    events = list_events(kept, errors, temporal_report, visual_report)
+    recordings = [
+        row for row in recordings if (row["take_id"], row["camera_id"]) not in excluded
+    ]
+    found = {(row["take_id"], row["camera_id"]): [] for row in recordings}
     for event in events:
         found[event["take_id"], event["camera_id"]].append(event)
-    for sample, recording in zip(samples, recordings):
+    for sample, recording in zip(found, recordings):
         scored = visual_report.cameras[sample]
         seen = [event for event in found[sample] if event["stage"] == "visual"]
         partial = scored.get("decode_error") or scored.get("texture_error")
@@ -343,5 +363,8 @@ def load_tables(rows, output_dir):
         "recordings": recordings,
         "frames": frame_rows,
         "qa_events": events,
-        "alignment": alignment,
+        # The reference camera has a time, so it is never excluded
+        "alignment": [
+            row for row in alignment if (row["take_id"], row["camera_id"]) not in excluded
+        ],
     }

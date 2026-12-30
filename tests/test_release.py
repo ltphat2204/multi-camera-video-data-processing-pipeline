@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 
@@ -110,9 +111,11 @@ def test_manifest_describes_the_release_and_its_origin(release_repo):
     manifest = read_manifest(release_repo)
     assert list(manifest) == [
         "dataset_version", "schema_version", "created_at", "git_commit", "source",
-        "timestamp_convention", "configs", "inputs", "versions", "files",
+        "timestamp_convention", "configs", "inputs", "versions", "excluded", "files",
     ]  # fmt: skip
     assert manifest["dataset_version"] == "1.0.0"
+    # Samples that cannot be read stay in the release
+    assert manifest["excluded"] == []
     assert manifest["source"] == {"name": "Ego-Exo4D", "version": "v2"}
     head = ["git", "rev-parse", "HEAD"]
     head = subprocess.check_output(head, cwd=release_repo, text=True).strip()
@@ -140,6 +143,19 @@ def test_manifest_describes_the_release_and_its_origin(release_repo):
             ("data_dictionary.md", {}),
         ]
     }
+
+
+def test_manifest_records_the_subset_config_that_was_given(release_repo):
+    (release_repo / "configs/other.yaml").write_text("source: data/raw\n")
+    git(release_repo, "add", ".")
+    git(release_repo, "commit", "-q", "-m", "Add a subset")
+
+    result = run_release(release_repo, "build", "1.0.0", "--subset-config", "configs/other.yaml")
+
+    assert result.returncode == 0, result.stderr
+    configs = read_manifest(release_repo)["configs"]
+    assert configs["configs/other.yaml"] == digest(release_repo / "configs/other.yaml")
+    assert "configs/subset.yaml" not in configs
 
 
 def test_data_dictionary_describes_every_column(release_repo):
@@ -288,6 +304,105 @@ def test_verdicts_of_the_real_stages(release_repo):
         ("temporal", "missing_coverage", "end")
     }
     assert {(row["start_s"], row["end_s"]) for row in pair} == {(0.5, 1.0)}
+
+
+@pytest.fixture(scope="module")
+def damaged_repo(built_repo, tmp_path_factory):
+    """The outputs of the real stages when videos were lost or changed before them.
+
+    take_a lost the first of its three cameras; take_b and take_c keep one camera, which is
+    not a video in take_c; the only video of take_d has another checksum.
+    """
+    repo = shutil.copytree(built_repo, tmp_path_factory.mktemp("damaged") / "repo")
+    raw = repo / "data/raw"
+    for take in ("take_c", "take_d"):
+        (raw / take).mkdir()
+    for name in ("take_a/cam03", "take_b/cam01", "take_c/cam02", "take_d/cam01"):
+        make_video(raw / f"{name}.mp4")
+    (raw / "take_c/cam01.mp4").write_text("not a video")
+
+    def damage():
+        (raw / "take_a/cam01.mp4").rename(repo / "lost.mp4")
+        (raw / "take_c/cam02.mp4").unlink()
+        for name in ("take_b/cam02", "take_d/cam01"):
+            with open(raw / f"{name}.mp4", "ab") as file:
+                file.write(b"changed")
+
+    names = ["take_a/cam01", "take_a/cam02", "take_a/cam03", "take_b/cam01", "take_b/cam02"]
+    names += ["take_c/cam01", "take_c/cam02", "take_d/cam01"]
+    run_stages(repo, *(f"data/raw/{name}.mp4" for name in names), damage=damage)
+    return repo
+
+
+def test_lost_and_changed_videos_are_excluded_from_the_release(damaged_repo, tmp_path):
+    repo = shutil.copytree(damaged_repo, tmp_path / "repo")
+
+    result = run_release(repo, "build", "1.0.0")
+
+    assert result.returncode == 0, result.stderr
+    assert read_manifest(repo)["excluded"] == [
+        {"take_id": "take_a", "camera_id": "cam01", "reason": "missing_file"},
+        {"take_id": "take_b", "camera_id": "cam02", "reason": "checksum_mismatch"},
+        {"take_id": "take_c", "camera_id": "cam02", "reason": "missing_file"},
+        {"take_id": "take_d", "camera_id": "cam01", "reason": "checksum_mismatch"},
+    ]
+    found = verdicts(repo)
+    assert {sample: status for sample, (status, _) in found.items()} == {
+        ("take_a", "cam02"): "pass",
+        ("take_a", "cam03"): "pass",
+        ("take_b", "cam01"): None,  # Nothing left to compare its time with
+        ("take_c", "cam01"): "fail",
+    }
+    assert found["take_a", "cam02"][1] is None
+    assert "hai camera" in found["take_b", "cam01"][1]
+    tables = {name: read_table(repo, name).to_pylist() for name in TABLES}
+    samples = {
+        name: {(row["take_id"], row["camera_id"]) for row in rows}
+        for name, rows in tables.items()
+    }
+    assert samples["frames"] == {("take_a", "cam02"), ("take_a", "cam03"), ("take_b", "cam01")}
+    assert samples["alignment"] == {("take_a", "cam03")}
+    assert len(tables["alignment"]) == 10
+    # Numbered without a hole where the findings of excluded samples were
+    assert [(row["event_id"], row["take_id"], row["type"]) for row in tables["qa_events"]] == [
+        (1, "take_c", "unreadable"), (2, "take_c", "missing_camera"),
+    ]  # fmt: skip
+    check = run_release(repo, "check", "1.0.0")
+    assert check.returncode == 0, check.stdout + check.stderr
+
+
+@pytest.mark.parametrize("content", ["restored", "changed"])
+def test_lost_video_that_is_back_after_the_stages_is_refused(damaged_repo, tmp_path, content):
+    repo = shutil.copytree(damaged_repo, tmp_path / "repo")
+    # The original keeps its old modification time, so only its state tells
+    video = (repo / "lost.mp4").rename(repo / "data/raw/take_a/cam01.mp4")
+    if content == "changed":
+        stat = video.stat()
+        video.write_bytes(video.read_bytes() + b"changed")
+        os.utime(video, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+
+    result = run_release(repo, "build", "1.0.0")
+
+    assert result.returncode == 1
+    assert "frames_report.json" in result.stderr and "take_a/cam01" in result.stderr
+    assert "out of date" in result.stderr
+    assert not (repo / "outputs/releases").exists()
+
+
+def test_release_without_any_sample_is_refused(release_repo):
+    videos = ["data/raw/take_a/cam01.mp4", "data/raw/take_a/cam02.mp4"]
+
+    def damage():
+        for video in videos:
+            (release_repo / video).unlink()
+
+    run_stages(release_repo, *videos, damage=damage)
+
+    result = run_release(release_repo, "build", "1.0.0")
+
+    assert result.returncode == 1
+    assert "every sample is excluded" in result.stderr
+    assert not (release_repo / "outputs/releases").exists()
 
 
 def test_suspicion_gives_review_to_its_camera_only(release_repo):

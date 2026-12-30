@@ -1,0 +1,3 @@
+# The takes are made up from fault cases, so there is no subset. See data/README.md
+inventory: data/pipeline_faults/inventory.csv
+output_dir: outputs/pipeline_faults
