@@ -44,12 +44,33 @@ def git(*command):
     return result.stdout.rstrip()
 
 
-def committed_head():
-    """Return the current commit, or exit when it is not the code and config in use."""
-    changes = git("status", "--porcelain", "--untracked-files=all", "--", "src", "configs")
+def committed_head(configs):
+    """Return the current commit, or exit when it is not the code and these configs in use."""
+    paths = ["src", "configs", *configs]
+    changes = git("status", "--porcelain", "--untracked-files=all", "--", *paths)
     if changes:
         sys.exit(f"Commit the changes in src and configs first:\n{changes}")
+    git("ls-files", "--error-unmatch", "--", *configs)  # status says nothing of ignored files
     return git("rev-parse", "HEAD")
+
+
+def new_release(version, output_dir):
+    """Return the directory of a version, or exit when it is malformed or exists."""
+    if not re.fullmatch(r"(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}", version):
+        sys.exit(f"Invalid version {version!r}: must be MAJOR.MINOR.PATCH")
+    release = output_dir / "releases" / version
+    if release.exists():
+        sys.exit(f"{release} already exists: a released version never changes")
+    return release
+
+
+def check_uris(rows):
+    for row in rows:
+        if not in_data_root(row["uri"]):
+            sys.exit(
+                f"{row['take_id']}/{row['camera_id']}: "
+                f"URI must be relative and inside the data root: {row['uri']}"
+            )
 
 
 def find_excluded(rows):
@@ -57,8 +78,6 @@ def find_excluded(rows):
     excluded = {}
     for row in rows:
         sample, uri = f"{row['take_id']}/{row['camera_id']}", row["uri"]
-        if not in_data_root(uri):
-            sys.exit(f"{sample}: URI must be relative and inside the data root: {uri}")
         try:
             error = find_file_error(row)
         except OSError as error:
@@ -98,15 +117,18 @@ def describe(path):
     return {"bytes": path.stat().st_size, "sha256": file_digest(path, "sha256")}
 
 
-def build(version, inventory, output_dir):
-    if not re.fullmatch(r"(0|[1-9][0-9]*)(\.(0|[1-9][0-9]*)){2}", version):
-        sys.exit(f"Invalid version {version!r}: must be MAJOR.MINOR.PATCH")
-    release = output_dir / "releases" / version
-    if release.exists():
-        sys.exit(f"{release} already exists: a released version never changes")
-    commit = committed_head()
+def build(version, inventory, output_dir, subset, pipeline_config, expected_commit):
+    release = new_release(version, output_dir)
+    if not (subset or pipeline_config):
+        subset = SUBSET_CONFIG
+    configs = [subset, TEMPORAL_CONFIG, VISUAL_CONFIG, pipeline_config]
+    configs = [Path(path).as_posix() for path in configs if path]
+    commit = committed_head(configs)
+    if expected_commit and commit != expected_commit:
+        sys.exit(f"The commit is {commit}, but the results were made with {expected_commit}")
     tools = require_tools()
     rows = load_inventory(inventory)
+    check_uris(rows)
     excluded = find_excluded(rows)
     if len(excluded) == len(rows):
         sys.exit(f"Nothing to release: every sample is excluded, all {len(rows)} lost or changed")
@@ -127,10 +149,7 @@ def build(version, inventory, output_dir):
             "git_commit": commit,
             "source": SOURCE,
             "timestamp_convention": TIMESTAMP_CONVENTION,
-            "configs": {
-                path: file_digest(path, "sha256")
-                for path in (SUBSET_CONFIG, TEMPORAL_CONFIG, VISUAL_CONFIG)
-            },
+            "configs": {path: file_digest(path, "sha256") for path in configs},
             "inputs": {"inventory.csv": file_digest(inventory, "sha256")}
             | {path.name: file_digest(path, "sha256") for path in results},
             "versions": {"python": platform.python_version()}
@@ -177,6 +196,12 @@ def main():
     command.add_argument("version", help="MAJOR.MINOR.PATCH")
     command.add_argument("--inventory", default="data/inventory.csv")
     command.add_argument("--output-dir", type=Path, default="outputs")
+    command.add_argument(
+        "--subset-config",
+        help=f"selection of the samples (default: {SUBSET_CONFIG}, none with --pipeline-config)",
+    )
+    command.add_argument("--pipeline-config", help="config of the pipeline that runs this")
+    command.add_argument("--expected-commit", help="refuse to package at another commit")
     command = commands.add_parser("check", help="check that a version is intact")
     command.add_argument("version", help="a version that was built")
     command.add_argument("--output-dir", type=Path, default="outputs")
@@ -192,7 +217,14 @@ def main():
     sys.stdout.reconfigure(errors="backslashreplace")
 
     if args.command == "build":
-        build(args.version, args.inventory, args.output_dir)
+        build(
+            args.version,
+            args.inventory,
+            args.output_dir,
+            args.subset_config,
+            args.pipeline_config,
+            args.expected_commit,
+        )
     elif args.command == "upload":
         upload(args.version, args.endpoint, args.output_dir)
     elif args.command == "check":

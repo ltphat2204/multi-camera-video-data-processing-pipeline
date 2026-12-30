@@ -145,6 +145,19 @@ def test_manifest_describes_the_release_and_its_origin(release_repo):
     }
 
 
+def test_manifest_records_the_subset_config_that_was_given(release_repo):
+    (release_repo / "configs/other.yaml").write_text("source: data/raw\n")
+    git(release_repo, "add", ".")
+    git(release_repo, "commit", "-q", "-m", "Add a subset")
+
+    result = run_release(release_repo, "build", "1.0.0", "--subset-config", "configs/other.yaml")
+
+    assert result.returncode == 0, result.stderr
+    configs = read_manifest(release_repo)["configs"]
+    assert configs["configs/other.yaml"] == digest(release_repo / "configs/other.yaml")
+    assert "configs/subset.yaml" not in configs
+
+
 def test_data_dictionary_describes_every_column(release_repo):
     assert run_release(release_repo, "build", "1.0.0").returncode == 0
 
