@@ -41,9 +41,11 @@ Lệnh in lý do và trả exit 1 trước khi giải mã, không ghi báo cáo,
 
 Mẫu lỗi không làm pipeline dừng: ba bước đầu trả exit 1 nhưng vẫn ghi đủ kết quả, nên pipeline chạy tiếp. Mẫu có file bị mất hoặc sai checksum bị [loại khỏi bản phát hành](release.md#mẫu-bị-loại); mẫu lỗi khác vẫn nằm trong đó kèm Kết luận QA.
 
-Pipeline dừng ngay và trả exit 1 khi một bước kết thúc bằng thông báo lỗi hoặc exception, bị tắt, hoặc khi bước đóng gói hay kiểm tra không đạt. Khi đó không có bản phát hành, kể cả khi thư mục kết quả còn đủ kết quả của lần chạy trước. Nếu bước kiểm tra không đạt, bản phát hành vừa tạo bị xóa. Commit đổi giữa chừng thì `release build` từ chối đóng gói.
+Pipeline dừng ngay và trả exit 1 khi một bước kết thúc bằng thông báo lỗi hoặc exception, bị tắt, hoặc khi bước đóng gói hay kiểm tra không đạt. Pipeline cũng dừng như vậy khi chính nó gặp lỗi giữa hai bước, không ghi được báo cáo, hoặc bị ngắt bằng Ctrl+C. Khi đó không có bản phát hành, kể cả khi thư mục kết quả còn đủ kết quả của lần chạy trước: bản phát hành mà lần chạy này đã tạo bị xóa. Không xóa được thì lý do dừng nêu rõ thư mục còn lại. Bản phát hành do lệnh khác tạo trước khi bước đóng gói bắt đầu thì được giữ. Commit đổi giữa chừng thì `release build` từ chối đóng gói.
 
-Exit 0 nghĩa là bản phát hành đã tạo và qua kiểm tra.
+Lý do dừng được in ra stderr và ghi vào báo cáo. Không ghi được báo cáo thì stderr nói rõ, và báo cáo trên đĩa có thể thiếu hoặc cũ.
+
+Exit 0 nghĩa là bản phát hành đã tạo và qua kiểm tra. Bản phát hành do `pipeline run` tạo chỉ được giữ khi exit 0. Ngoại lệ: tiến trình điều phối bị tắt đột ngột (ví dụ bằng Task Manager) thì không kịp xóa, và báo cáo vẫn là `running`.
 
 ## Chạy lại và đối chiếu
 
@@ -81,7 +83,7 @@ Parquet chỉ giống từng byte khi cùng phiên bản PyArrow. Nếu hai bả
 | `config`, `subset` | Đường dẫn cấu hình pipeline và cấu hình tập con (null nếu không khai báo) |
 | `inventory` | `path` và `sha256` của inventory |
 | `stages` | Các bước đã chạy, theo thứ tự: `stage` và `outcome`. `outcome` là `completed`, `completed_with_errors` (đủ kết quả, bước trả exit 1 vì có mẫu lỗi hoặc phát hiện) hoặc `stopped`. Kèm các [số đo](#hiệu-năng) của bước |
-| `stopped` | `stage` và `reason` của bước dừng; null nếu không dừng |
+| `stopped` | `stage` và `reason` của bước dừng; null nếu không dừng. Khi lỗi nằm ở chính pipeline, `stage` là bước vừa xong hoặc sắp chạy; bước đã xong vẫn có `outcome` và số đo của nó trong `stages` |
 | `environment` | `platform` (hệ điều hành), `processor` (CPU), `physical_cpus` và `logical_cpus` (số nhân vật lý và logic), `memory_bytes` (RAM của máy), `versions` (phiên bản công cụ, như trong Manifest phát hành) |
 | `measurement` | Giới hạn của cách đo: `file_cache` và `peak_rss` |
 | `performance` | [Số đo của cả lần chạy](#hiệu-năng); null khi `status` là `running` |
@@ -109,7 +111,7 @@ Báo cáo chỉ đo, mỗi bước một lần. `performance` ghi lượng video
 | `samples_without_duration` | Số mẫu có frame nhưng không khai báo thời lượng. Lớn hơn 0 thì `video_s` và giờ video/giờ thấp hơn thực tế |
 | `pipeline` | Các số đo dưới đây, của cả lần chạy |
 
-`frames`, `video_s` và `samples_without_duration` là null khi `frames build` bị dừng.
+`frames`, `video_s` và `samples_without_duration` là null khi `frames build` bị dừng hoặc không đếm được từ kết quả của nó; khi đó mọi tốc độ cũng là null.
 
 | Số đo | Của một bước | Của cả lần chạy (`performance.pipeline`) |
 | --- | --- | --- |

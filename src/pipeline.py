@@ -1,6 +1,7 @@
 import argparse
 import json
 import shutil
+import signal
 import sys
 import time
 import traceback
@@ -8,7 +9,7 @@ from collections import Counter
 from concurrent.futures import ProcessPoolExecutor
 from concurrent.futures.process import BrokenProcessPool
 from datetime import UTC, datetime
-from multiprocessing import get_context
+from multiprocessing import active_children, get_context
 from pathlib import Path
 
 import psutil
@@ -65,24 +66,28 @@ def check_subset(rows, inventory, subset):
         )
 
 
-def run_command(main, arguments):
-    """Run a stage command in this process; return its exit code, or why it stopped as text."""
-    sys.argv[1:] = arguments
-    try:
-        main()
-    except SystemExit as stop:
-        if isinstance(stop.code, str):
-            print(stop.code, file=sys.stderr)
-        return stop.code or 0
-    except Exception as error:
-        traceback.print_exc()
-        return f"{type(error).__name__}: {error}"
-    return 0
+def describe_exception(error):
+    """Print the traceback of an unexpected exception and return it as one line."""
+    traceback.print_exception(error)
+    return f"{type(error).__name__}: {error}"
 
 
 def run_stage(main, arguments):
-    """Like run_command, but also return the peak RAM of this process."""
-    return run_command(main, arguments), peak_rss_bytes()
+    """Run a stage command in this process.
+
+    Return its exit code, or why it stopped as text, and the peak RAM of this process.
+    """
+    sys.argv[1:] = arguments
+    code = 0
+    try:
+        main()
+    except SystemExit as stop:
+        code = stop.code or 0
+        if isinstance(code, str):
+            print(code, file=sys.stderr)
+    except Exception as error:
+        code = describe_exception(error)
+    return code, peak_rss_bytes()
 
 
 def run_in_own_process(main, arguments):
@@ -109,7 +114,7 @@ def file_states(directory):
     return states
 
 
-def count_frames(output_dir):
+def measure_volume(output_dir):
     """Return how much video the stages of this run read, from the frame manifest."""
     samples = load_frames(output_dir / "frames.csv", frames.COLUMNS)
     streams = load_entries(output_dir / "streams.json", list)
@@ -141,7 +146,7 @@ def measure_run(started, stages, volume, completed):
     whole = measures(
         time.perf_counter() - started,
         volume if completed else None,
-        None if None in peaks else max(peaks),
+        None if None in peaks else max(peaks, default=None),
         sum(stage["written_bytes"] for stage in stages),
     )
     unknown = {"frames": None, "video_s": None, "samples_without_duration": None}
@@ -229,50 +234,72 @@ def run(version, config_path, output_dir):
         "qa": None,
     }
     path = output_dir / REPORT
-    volume = None
-    for name, main, arguments, may_have_bad_samples in stages:
-        # Before each stage too: a killed pipeline must not leave the report of an earlier run
-        write_report(path, report)
-        print(f"== {name}", flush=True)
-        before = file_states(output_dir)
-        stage_started = time.perf_counter()
-        code, peak = run_in_own_process(main, arguments)
-        wall_s = time.perf_counter() - stage_started
-        written = sum(
-            state[1]
-            for file, state in file_states(output_dir).items()
-            if before.get(file) != state
-        )
-        if code == 0:
-            outcome = "completed"
-        elif code == 1 and may_have_bad_samples:
-            outcome = "completed_with_errors"
-        else:
-            outcome = "stopped"
-        if name == "frames build" and outcome != "stopped":
-            volume = count_frames(output_dir)
-        read = None if outcome == "stopped" else volume
-        report["stages"].append(
-            {"stage": name, "outcome": outcome} | measures(wall_s, read, peak, written)
-        )
-        if outcome == "stopped":
-            reason = code if isinstance(code, str) else f"exit code {code}"
-            if name == "release check":
-                if code == 1:
-                    reason = "the release has problems, printed above"
-                # This run made it, and nothing may use a release that was not checked
-                try:
-                    shutil.rmtree(release_dir)
-                except OSError as error:
-                    reason += f"; cannot remove {release_dir}: {error.strerror}"
-            report |= {"status": "stopped", "stopped": {"stage": name, "reason": reason}}
-            report["performance"] = measure_run(started, report["stages"], volume, False)
+    volume, name, may_have_made_release = None, stages[0][0], False
+    try:
+        for name, main, arguments, may_have_bad_samples in stages:
+            # Before each stage too: a killed pipeline must not leave the report of an earlier run
             write_report(path, report)
-            sys.exit(f"{name} stopped: {reason}\nReport: {path}")
-    report |= {"status": "completed", "qa": summarise_qa(release_dir)}
-    report["performance"] = measure_run(started, report["stages"], volume, True)
-    write_report(path, report)
-    print(f"{path}: version {version} is complete")
+            print(f"== {name}", flush=True)
+            if name == "release build":
+                # Another command may have made it since the start, and then it is not ours
+                release.new_release(version, output_dir)
+                may_have_made_release = True
+            before = file_states(output_dir)
+            stage_started = time.perf_counter()
+            code, peak = run_in_own_process(main, arguments)
+            wall_s = time.perf_counter() - stage_started
+            written = sum(
+                state[1]
+                for file, state in file_states(output_dir).items()
+                if before.get(file) != state
+            )
+            if code == 0:
+                outcome = "completed"
+            elif code == 1 and may_have_bad_samples:
+                outcome = "completed_with_errors"
+            else:
+                outcome = "stopped"
+            read = None if outcome == "stopped" else volume
+            stage = {"stage": name, "outcome": outcome} | measures(wall_s, read, peak, written)
+            report["stages"].append(stage)
+            if outcome == "stopped":
+                if name == "release check" and code == 1:
+                    code = "the release has problems, printed above"
+                sys.exit(code if isinstance(code, str) else f"exit code {code}")
+            if name == "frames build":
+                volume = measure_volume(output_dir)
+                stage |= measures(wall_s, volume, peak, written)
+        report |= {"status": "completed", "qa": summarise_qa(release_dir)}
+        report["performance"] = measure_run(started, report["stages"], volume, True)
+        write_report(path, report)
+        print(f"{path}: version {version} is complete", flush=True)
+    except BaseException as error:  # Ctrl+C too: a release is only kept with exit code 0
+        signal.signal(signal.SIGINT, signal.SIG_IGN)  # A second one must not stop the cleanup
+        for process in active_children():  # It could still make the release
+            process.kill()
+            process.join()
+        not_removed = ""
+        if may_have_made_release and release_dir.exists():
+            try:
+                shutil.rmtree(release_dir)
+            except OSError as failure:
+                not_removed = f"; cannot remove {release_dir}: {failure.strerror}"
+        if isinstance(error, SystemExit):
+            reason = error.code
+        elif isinstance(error, KeyboardInterrupt):
+            reason = "interrupted"
+        else:
+            reason = describe_exception(error)
+        reason += not_removed
+        print(f"{name} stopped: {reason}", file=sys.stderr)
+        report |= {
+            "status": "stopped",
+            "stopped": {"stage": name, "reason": reason},
+            "performance": measure_run(started, report["stages"], volume, False),
+            "qa": None,
+        }
+        write_report(path, report)
+        sys.exit(f"Report: {path}")
 
 
 def main():

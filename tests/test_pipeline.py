@@ -37,10 +37,13 @@ def commit_config(repo, name="run", **config):
     return path
 
 
-def commit_code(repo, stage, line, code):
-    """Commit a stage with this code in front of the first line of its build or check."""
-    edit(repo / f"src/{stage}.py", line, f"{code}\n{line}")
-    git(repo, "commit", "-q", "-am", "Change a stage")
+def commit_code(repo, module, function, code):
+    """Commit a module that runs this code first in one of its functions."""
+    path = repo / f"src/{module}.py"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    [line] = [line for line in lines if line.startswith(f"def {function}(")]
+    edit(path, line, f"{line}\n    {code}")
+    git(repo, "commit", "-q", "-am", "Change the code")
 
 
 def test_good_and_bad_samples_give_a_checked_release(pipeline_repo):
@@ -179,35 +182,35 @@ def test_every_stage_runs_again_in_another_output_dir(release_repo):
     assert list(manifest["configs"]) == ["configs/temporal.yaml", "configs/visual.yaml", config]
 
 
-BUILD = "    rows, reports, differences = [], [], []"  # In temporal build
 STOPS = {
-    "first stage": (
-        "frames",
-        "    streams, frames, sheets, errors = [], [], {}, []",
-        "    sys.exit('No space left')",
-        0,
-        "No space left",
-    ),
-    "message": ("temporal", BUILD, "    sys.exit('No space left')", 1, "No space left"),
-    "exception": ("temporal", BUILD, "    raise RuntimeError('broken')", 1, "RuntimeError: broken"),
-    "killed": ("temporal", BUILD, "    import os; os._exit(1)", 1, "terminated"),
+    "first stage": ("frames", "build", "sys.exit('No space left')", 0, "No space left"),
+    "message": ("temporal", "build", "sys.exit('No space left')", 1, "No space left"),
+    "exception": ("temporal", "build", "raise RuntimeError('broken')", 1, "RuntimeError: broken"),
+    "killed": ("temporal", "build", "import os; os._exit(1)", 1, "terminated"),
     "new commit": (
         "visual",
-        "    thresholds = load_thresholds(config)\n    rows",
-        "    import subprocess; subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t',"
+        "build",
+        "import subprocess; subprocess.run(['git', '-c', 'user.name=t', '-c', 'user.email=t',"
         " 'commit', '-q', '--allow-empty', '-m', 'x'], check=True)",
         3,
         "commit",
     ),
-    "failed check": ("release_check", "    count = 0", "    sys.exit(1)", 4, "problems"),
+    "killed after the release appears": (
+        "release",
+        "build",
+        "import os; Path.rename = lambda *paths: (os.rename(*paths), os._exit(1))",
+        3,
+        "terminated",
+    ),
+    "failed check": ("release_check", "check", "sys.exit(1)", 4, "problems"),
 }  # fmt: skip
 
 
 @pytest.mark.parametrize("case", STOPS)
 def test_stopped_stage_stops_the_pipeline_without_a_release(release_repo, case):
     """The results of an earlier run are there, and would be enough for a release."""
-    stage, line, code, position, reason = STOPS[case]
-    commit_code(release_repo, stage, line, code)
+    module, function, code, position, reason = STOPS[case]
+    commit_code(release_repo, module, function, code)
     config = commit_config(release_repo)
 
     result = run_pipeline(release_repo, "1.0.0", config)
@@ -236,6 +239,74 @@ def test_stopped_stage_stops_the_pipeline_without_a_release(release_repo, case):
     assert report["performance"]["frames"] == (30 if finished else None)
     assert report["qa"] is None
     assert report["environment"] and report["measurement"]
+
+
+# These stop the pipeline itself, right after a stage that finished
+FAILURES = {
+    "unreadable frames": ("check", "load_frames", "sys.exit('Bad frames')", 0, "Bad frames"),
+    "missing stream": ("check", "load_entries", "return {}", 0, "KeyError"),
+    "QA summary": ("pipeline", "summarise_qa", "raise OSError('gone')", 4, "OSError: gone"),
+    "Ctrl+C": (
+        "pipeline",
+        "summarise_qa",
+        "import signal; signal.raise_signal(signal.SIGINT)",
+        4,
+        "interrupted",
+    ),
+}  # fmt: skip
+
+
+@pytest.mark.parametrize("case", FAILURES)
+def test_failure_between_stages_keeps_their_measures_but_no_release(release_repo, case):
+    module, function, code, position, reason = FAILURES[case]
+    commit_code(release_repo, module, function, code)
+
+    result = run_pipeline(release_repo, "1.0.0", commit_config(release_repo))
+
+    assert result.returncode == 1
+    assert not release_dir(release_repo, "1.0.0").exists()
+    report = read_report(release_repo)
+    assert report["status"] == "stopped"
+    assert report["stopped"]["stage"] == STAGES[position]
+    assert reason in report["stopped"]["reason"] and reason in result.stderr
+    assert [stage["stage"] for stage in report["stages"]] == STAGES[: position + 1]
+    for stage in report["stages"]:
+        assert stage["outcome"] in ("completed", "completed_with_errors")
+        assert stage["wall_s"] > 0
+        # Unknown only when the frames could not be counted
+        assert (stage["frames_per_s"] is None) == (position == 0)
+    assert report["stages"][0]["written_bytes"] > 0
+    assert report["performance"]["frames"] == (30 if position else None)
+    assert report["performance"]["pipeline"]["frames_per_s"] is None
+    assert report["qa"] is None
+
+
+@pytest.mark.parametrize(
+    "module, function",
+    [("release", "build"), ("release_check", "check")],
+)
+def test_report_that_cannot_be_written_leaves_no_release(release_repo, module, function):
+    """The report cannot be written before, or after, the release is checked."""
+    block = "path = output_dir / 'pipeline_report.json'; path.unlink(); path.mkdir()"
+    commit_code(release_repo, module, function, block)
+
+    result = run_pipeline(release_repo, "1.0.0", commit_config(release_repo))
+
+    assert result.returncode == 1
+    assert not release_dir(release_repo, "1.0.0").exists()
+    assert "release check stopped" in result.stderr
+    assert "Cannot write" in result.stderr and "Traceback" not in result.stderr
+
+
+def test_release_that_another_command_made_meanwhile_is_kept(release_repo):
+    code = "(output_dir / 'releases/1.0.0').mkdir(parents=True)"
+    commit_code(release_repo, "visual", "build", code)
+
+    result = run_pipeline(release_repo, "1.0.0", commit_config(release_repo))
+
+    assert result.returncode == 1 and "already exists" in result.stderr
+    assert release_dir(release_repo, "1.0.0").is_dir()
+    assert read_report(release_repo)["status"] == "stopped"
 
 
 def existing_version(repo):
