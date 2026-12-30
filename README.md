@@ -65,7 +65,13 @@ uv run python -m src.smoke --config configs/smoke.yaml
 uv run python -m src.pipeline run 1.0.0 --config configs/pipeline.yaml
 ```
 
-Lệnh trả exit 0 khi bản phát hành đã tạo và qua kiểm tra, kể cả khi có mẫu lỗi; exit 1 khi bị từ chối hoặc phải dừng. Báo cáo của lần chạy nằm ở `outputs/pipeline_report.json`. Các lệnh dưới đây chạy riêng từng bước.
+Lệnh trả exit 0 khi bản phát hành đã tạo và qua kiểm tra, kể cả khi có mẫu lỗi; exit 1 khi bị từ chối hoặc phải dừng. Báo cáo của lần chạy nằm ở `outputs/pipeline_report.json`. Các lệnh xử lý và đóng gói dưới đây chạy riêng từng bước.
+
+[Đối chiếu](docs/technicals/pipeline.md#chạy-lại-và-đối-chiếu) bản phát hành của hai lần chạy; exit 0 khi kết quả giống nhau, exit 1 khi khác hoặc có thư mục không hợp lệ:
+
+```
+uv run python -m src.pipeline compare outputs/releases/1.0.0 outputs/again/releases/1.0.0
+```
 
 Xử lý dữ liệu, theo thứ tự:
 
@@ -125,7 +131,7 @@ uv run pytest
 - [Giải mã và Manifest frame](docs/technicals/frames.md): file kết quả, mã lỗi, contact sheet, benchmark.
 - [QA thời gian](docs/technicals/temporal.md): quy tắc ghép camera, loại phát hiện, timesync, đứng hình, giới hạn.
 - [QA hình ảnh](docs/technicals/visual.md): điểm từng frame, phát hiện phơi sáng, mờ và che khuất, kết luận từng camera, contact sheet của phát hiện.
-- [Pipeline](docs/technicals/pipeline.md): cấu hình, điều kiện chạy, khi nào dừng, báo cáo của lần chạy.
+- [Pipeline](docs/technicals/pipeline.md): cấu hình, điều kiện chạy, khi nào dừng, đối chiếu hai lần chạy, báo cáo của lần chạy.
 - [Bản phát hành](docs/technicals/release.md): cấu trúc, điều kiện đóng gói, kiểm tra, quy tắc tăng phiên bản, giới hạn.
 - [Hợp đồng bàn giao](docs/technicals/handoff.md): các trường mà project khác cần, QA status, thời gian, chương trình đọc mẫu.
 - [Thử bản phát hành qua S3](docs/technicals/s3.md): chạy server trên máy, các bước kiểm tra, giới hạn.

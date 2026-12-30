@@ -40,6 +40,29 @@ Pipeline dừng ngay và trả exit 1 khi một bước kết thúc bằng thôn
 
 Exit 0 nghĩa là bản phát hành đã tạo và qua kiểm tra.
 
+## Chạy lại và đối chiếu
+
+Chạy lại cùng cấu hình, ghi vào thư mục khác, rồi đối chiếu hai bản phát hành:
+
+```
+uv run python -m src.pipeline run 1.0.0 --config configs/pipeline.yaml --output-dir outputs/again
+uv run python -m src.pipeline compare outputs/releases/1.0.0 outputs/again/releases/1.0.0
+```
+
+`compare` nhận hai thư mục bản phát hành, gọi là A và B theo thứ tự. Lệnh chỉ đọc, không cần inventory, Git hay video.
+
+| Nội dung | Ảnh hưởng exit code |
+| --- | --- |
+| Danh sách mẫu; `event_id` kèm mẫu, bước và loại của từng phát hiện; mẫu bị loại và lý do; SHA-256 của từng bảng | Có: khác thì exit 1 |
+| Phiên bản, nguồn, commit, cấu hình, đầu vào (`inputs`), công cụ trong Manifest phát hành | Không: chỉ in ra khi khác |
+| Thời điểm tạo, data dictionary | Không so |
+
+Mỗi điểm khác là một dòng. Kết quả giống nhau thì exit 0. Bản phát hành cũ không có trường `excluded` được coi là không có mẫu bị loại.
+
+Trước khi so, lệnh kiểm tra từng bản phát hành như [`release check`](release.md#kiểm-tra), trừ video và việc `dataset_version` khớp phiên bản được yêu cầu. Thư mục không hợp lệ, kể cả khi bảng không khớp SHA-256 trong manifest của chính nó, thì lệnh dừng với thông báo và exit 1.
+
+Parquet chỉ giống từng byte khi cùng phiên bản PyArrow. Nếu hai bản phát hành khác `versions pyarrow`, SHA-256 của bảng có thể khác dù mọi giá trị giống nhau; muốn kết luận thì chạy lại với cùng phiên bản, theo `uv.lock`.
+
 ## Báo cáo
 
 `<output_dir>/pipeline_report.json` được ghi lại trước mỗi bước và khi kết thúc, nằm ngoài bản phát hành. Mỗi lần chạy ghi đè báo cáo trước đó trong cùng thư mục.

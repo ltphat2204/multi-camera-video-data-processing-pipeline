@@ -181,9 +181,8 @@ def check_videos(tables):
                 yield f"{sample}: SHA-256 of {uri} is {sha256}, not {row['sha256']}"
 
 
-def find_problems(release, version, manifest):
-    if manifest["dataset_version"] != version:
-        yield f"{MANIFEST}: dataset_version is {manifest['dataset_version']}, not {version}"
+def find_content_problems(release, manifest):
+    """Yield the problems found without the version or the videos; return the tables."""
     if manifest["schema_version"] != SCHEMA_VERSION:
         yield f"{MANIFEST}: schema_version is {manifest['schema_version']}, not {SCHEMA_VERSION}"
 
@@ -213,6 +212,13 @@ def find_problems(release, version, manifest):
     yield from check_keys(tables)
     yield from check_references(tables)
     yield from check_excluded(tables, manifest.get("excluded", []))
+    return tables
+
+
+def find_problems(release, version, manifest):
+    if manifest["dataset_version"] != version:
+        yield f"{MANIFEST}: dataset_version is {manifest['dataset_version']}, not {version}"
+    tables = yield from find_content_problems(release, manifest)
     yield from check_videos(tables)
 
 

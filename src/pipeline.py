@@ -12,6 +12,7 @@ from pathlib import Path
 from src import frames, release, temporal, visual
 from src.freeze import load_threshold
 from src.inventory import file_digest, load_inventory, load_subset
+from src.release_compare import compare
 from src.release_tables import TEMPORAL_CONFIG, VISUAL_CONFIG
 from src.smoke import load_config, require_tools
 
@@ -163,11 +164,17 @@ def main():
     command.add_argument("version", help="MAJOR.MINOR.PATCH")
     command.add_argument("--config", default="configs/pipeline.yaml")
     command.add_argument("--output-dir", type=Path, help="instead of the one in the config")
+    command = commands.add_parser("compare", help="tell whether two releases have the same results")
+    command.add_argument("a", type=Path, help="directory of a release")
+    command.add_argument("b", type=Path, help="directory of another release")
     args = parser.parse_args()
     # Windows pipes may use a code page that cannot encode every video path
     sys.stdout.reconfigure(errors="backslashreplace")
 
-    run(args.version, args.config, args.output_dir)
+    if args.command == "compare":
+        compare(args.a, args.b)
+    else:
+        run(args.version, args.config, args.output_dir)
 
 
 if __name__ == "__main__":
