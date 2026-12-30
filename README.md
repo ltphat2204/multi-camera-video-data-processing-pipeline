@@ -14,19 +14,19 @@ flowchart LR
     B --> C[Decode / thời điểm trình chiếu]
     C --> D[Temporal QA]
     D --> E[Visual QA]
-    E --> F[Versioned manifest]
+    E --> F[Release manifest]
     F --> G[Release]
 ```
 
 - **Input:** MP4 nhiều camera, metadata take/camera, dữ liệu thời gian và cảm biến nếu có.
-- **Output:** manifest có phiên bản, bảng metadata và QA theo take/camera/interval, đường dẫn video, báo cáo kiểm chứng.
+- **Output:** Manifest phát hành, bảng metadata và QA theo take/camera/interval, đường dẫn video, báo cáo kiểm chứng.
 
 ## Trọng tâm kỹ thuật
 
 - **Thời gian của video:** đọc PTS và time base, không coi số thứ tự frame là thời điểm ghi.
 - **Tính toàn vẹn thời gian:** ghép quan sát giữa các camera theo thời điểm trình chiếu; phát hiện frame gap, frame trùng, camera thiếu, offset và drift.
 - **Chất lượng hình ảnh:** chấm điểm blur và exposure, đánh giá che khuất khi cần, tổng hợp lỗi thành khoảng thời gian.
-- **Đóng gói dữ liệu:** Parquet, manifest có phiên bản, checksum và provenance.
+- **Đóng gói dữ liệu:** Parquet, Manifest phát hành, checksum và provenance.
 - **Khả năng chạy lại:** xử lý theo luồng, chạy từ cấu hình, đối chiếu kết quả giữa các lần chạy.
 
 ## Công nghệ
@@ -65,10 +65,30 @@ Xử lý dữ liệu, theo thứ tự:
 uv run python -m src.frames build      # giải mã, ghi Manifest frame và contact sheet
 uv run python -m src.frames check      # đối chiếu kết quả với FFprobe
 uv run python -m src.temporal build    # ghép camera và QA thời gian
-uv run python -m src.visual build      # chấm phơi sáng, độ nét, che khuất; kết luận QA từng camera
+uv run python -m src.visual build      # chấm phơi sáng, độ nét, che khuất; kết luận hình ảnh từng camera
 ```
 
 Lệnh trả exit 1 khi có mẫu lỗi, sai lệch hoặc phát hiện mức `error`.
+
+Đóng gói các kết quả trên thành một [bản phát hành](docs/technicals/release.md) có phiên bản, sau khi đã commit mã và cấu hình:
+
+```
+uv run python -m src.release build 1.0.0
+```
+
+Bản phát hành nằm trong `outputs/releases/1.0.0/`. Lệnh trả exit 0 kể cả khi có mẫu lỗi vì Kết luận QA nằm trong dữ liệu, và exit 1 khi từ chối đóng gói. Bản phát hành chứa checksum và số đo của dataset: chỉ giữ trên máy.
+
+[Kiểm tra](docs/technicals/release.md#kiểm-tra) một bản phát hành còn nguyên vẹn hay không; lệnh in mọi sai lệch và trả exit 1 khi có:
+
+```
+uv run python -m src.release check 1.0.0
+```
+
+[Thử bản phát hành qua S3](docs/technicals/s3.md) với một server chạy trên máy; lệnh đọc lại, so checksum rồi xóa bucket tạm:
+
+```
+uv run python -m src.release upload 1.0.0 --endpoint 127.0.0.1:8333
+```
 
 Contact sheet chứa hình ảnh từ dataset: chỉ giữ trên máy, không commit, không đính kèm vào issue hay PR. Xem [quyền sử dụng](data/README.md#nguồn-và-quyền-sử-dụng).
 
@@ -76,6 +96,12 @@ Contact sheet chứa hình ảnh từ dataset: chỉ giữ trên máy, không co
 
 ```
 uv run python -m src.frames benchmark
+```
+
+[So sánh CSV và Parquet](docs/technicals/storage_benchmark.md) trên một bản phát hành, ghi `outputs/storage_benchmark.json`:
+
+```
+uv run python -m src.release benchmark 1.0.0
 ```
 
 Đánh giá QA trên tập đối chứng có lỗi biết trước (`temporal evaluate`, `visual evaluate`) gồm nhiều bước phải làm đúng thứ tự: xem [hướng dẫn đánh giá](docs/technicals/evaluation.md).
@@ -91,6 +117,9 @@ uv run pytest
 - [Giải mã và Manifest frame](docs/technicals/frames.md): file kết quả, mã lỗi, contact sheet, benchmark.
 - [QA thời gian](docs/technicals/temporal.md): quy tắc ghép camera, loại phát hiện, timesync, đứng hình, giới hạn.
 - [QA hình ảnh](docs/technicals/visual.md): điểm từng frame, phát hiện phơi sáng, mờ và che khuất, kết luận từng camera, contact sheet của phát hiện.
+- [Bản phát hành](docs/technicals/release.md): cấu trúc, điều kiện đóng gói, kiểm tra, quy tắc tăng phiên bản, giới hạn.
+- [Thử bản phát hành qua S3](docs/technicals/s3.md): chạy server trên máy, các bước kiểm tra, giới hạn.
+- [So sánh CSV và Parquet](docs/technicals/storage_benchmark.md): cách đo, cách đọc kết quả, giới hạn.
 - [Tập đối chứng và đánh giá](docs/technicals/evaluation.md): cách tạo lỗi, nhãn, quy trình chọn ngưỡng.
 - [Dữ liệu](data/README.md), [đặc tả](docs/spec.md), [thuật ngữ](GLOSSARY.md).
 
@@ -101,5 +130,5 @@ uv run pytest
 - [x] [M01: Video Inspection & Decoding](docs/milestone/M01-video-inspection-decoding.md)
 - [x] [M02: Multi-Camera Ingestion & Temporal Integrity](docs/milestone/M02-temporal-integrity.md)
 - [x] [M03: Visual Quality Assessment](docs/milestone/M03-visual-quality.md)
-- [ ] [M04: Dataset Storage & Packaging](docs/milestone/M04-storage-packaging.md)
+- [x] [M04: Dataset Storage & Packaging](docs/milestone/M04-storage-packaging.md)
 - [ ] [M05: Integrated Pipeline & Benchmark](docs/milestone/M05-integrated-pipeline.md)

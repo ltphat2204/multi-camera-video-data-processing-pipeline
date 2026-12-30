@@ -21,6 +21,8 @@ COLUMNS += ["reference_timestamp_s", "camera_id", "frame_index", "timestamp_s"]
 COLUMNS += ["delta_s", "capture_delta_s", "status"]
 # Of one camera: first and last time, and the mean normal step
 Span = namedtuple("Span", "first last step")
+# What reading absent or malformed source metadata raises
+TIMESYNC_ERRORS = (OSError, ValueError, KeyError, TypeError, StopIteration, csv.Error)
 
 
 def load_times(path):
@@ -153,21 +155,27 @@ def summarize(deltas):
     }
 
 
+def find_timesync(take_id, uri):
+    """Return the paths of takes.json and of the timesync of a take, and its takes.json entry.
+
+    Raises one of TIMESYNC_ERRORS when the source does not describe the take.
+    """
+    source = next(p for p in Path(uri).parents if (p / "takes.json").is_file())
+    takes = json.loads((source / "takes.json").read_bytes())
+    take = next(take for take in takes if take["take_name"] == take_id)
+    path = source / take["capture"]["root_dir"] / "timesync.csv"
+    return source / "takes.json", path, take
+
+
 def load_timesync(take_id, uri):
     """Return the timesync rows of the take, or [] when the source has none."""
-    parents = Path(uri).parents
-    source = next((p for p in parents if (p / "takes.json").is_file()), None)
-    if source is None:
-        return []
     try:
-        takes = json.loads((source / "takes.json").read_bytes())
-        take = next(take for take in takes if take["take_name"] == take_id)
-        path = source / take["capture"]["root_dir"] / "timesync.csv"
+        _, path, take = find_timesync(take_id, uri)
         with open(path, encoding="utf-8", newline="") as file:
             rows = list(csv.DictReader(file))
         # Data rows counted from 0, end excluded: no +1 as in the source docs
         return rows[take["timesync_start_idx"] : take["timesync_end_idx"]]
-    except (OSError, ValueError, KeyError, TypeError, StopIteration, csv.Error):
+    except TIMESYNC_ERRORS:
         return []
 
 
@@ -229,6 +237,16 @@ def add_capture_delta(rows, report, cameras, timesync):
         ]
         summary["capture_delta_s"] = summarize(deltas)
         summary["capture_limit"] = limits.get(camera) or limits.get(reference)
+
+
+FEWER_THAN_TWO_CAMERAS = "fewer_than_two_cameras"
+
+
+def timing_limit(count):
+    """Say what comparing this many cameras with a time cannot tell, or None."""
+    if count < 2:
+        return FEWER_THAN_TWO_CAMERAS
+    return "two_cameras" if count == 2 else None
 
 
 def compare_take(take_id, cameras):
@@ -319,11 +337,7 @@ def compare_take(take_id, cameras):
         "take_id": take_id,
         "reference_camera_id": reference,
         "tolerance_s": float(tolerance),
-        "timing_limit": "fewer_than_two_cameras"
-        if len(spans) < 2
-        else "two_cameras"
-        if len(spans) == 2
-        else None,
+        "timing_limit": timing_limit(len(spans)),
         "cameras": summaries,
         "findings": findings,
     }
@@ -374,9 +388,9 @@ def build(inventory, output_dir, config):
         with open(diffs_path, "w", encoding="utf-8", newline="") as file:
             writer = csv.writer(file, lineterminator="\n")
             writer.writerows([freeze.COLUMNS, *differences])
+        report = {"thresholds": {"freeze_threshold": threshold}, "takes": reports}
         report_path.write_text(
-            json.dumps({"takes": reports}, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
+            json.dumps(report, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
         )
     except OSError as error:
         sys.exit(f"Cannot write {error.filename}: {error.strerror}")

@@ -101,5 +101,13 @@ _Avoid_: Mờ, vật bị vật khác che
 _Avoid_: Lỗi ánh sáng, mờ
 
 **Kết luận QA**:
-Đánh giá hình ảnh của một **Camera**: fail khi có lỗi chắc chắn, review khi chỉ có **Nghi vấn**, pass khi không có **Phát hiện**. Camera không chấm được trọn vẹn và không có lỗi chắc chắn thì không có kết luận.
+Đánh giá chung của một **Camera** từ giải mã, thời gian và hình ảnh, lấy kết quả xấu nhất: fail khi có lỗi chắc chắn, review khi chỉ có **Nghi vấn**, pass khi không có **Phát hiện**. **Phát hiện** của một cặp camera được tính cho cả hai. Camera không chấm được trọn vẹn và không có lỗi chắc chắn thì không có kết luận.
 _Avoid_: Điểm chất lượng, mẫu đạt
+
+**Bản phát hành**:
+Tập bảng, **Manifest phát hành** và tham chiếu video của một phiên bản dataset, không đổi sau khi phát hành.
+_Avoid_: Bản build, export, snapshot
+
+**Manifest phát hành**:
+Mô tả nội dung, nguồn gốc và checksum của một **Bản phát hành**. Khác với **Manifest nguồn** và **Manifest frame**.
+_Avoid_: Manifest, inventory

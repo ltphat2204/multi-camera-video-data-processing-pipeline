@@ -69,7 +69,9 @@ def test_threshold_comes_from_the_config(tmp_path, threshold, intervals):
     result = run_temporal(tmp_path, "--config", write_config(tmp_path, threshold))
 
     assert result.returncode == 0, result.stderr
-    [take] = read_report(tmp_path)["takes"]
+    report = read_report(tmp_path)
+    assert report["thresholds"] == {"freeze_threshold": float(threshold)}
+    [take] = report["takes"]
     assert [
         (finding["start_s"], finding["end_s"], finding["value"])
         for finding in take["findings"]

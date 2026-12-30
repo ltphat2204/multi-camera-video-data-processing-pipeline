@@ -27,7 +27,7 @@ Lệnh nhận `--inventory` và `--output-dir` như `frames build`, và đọc M
 
 Frame thiếu PTS không được ghép nhưng vẫn có dòng `unmatched`, với `reference_timestamp_s` hoặc `timestamp_s` để trống.
 
-`temporal_report.json` có `takes`, mỗi take gồm `take_id`, `reference_camera_id`, `tolerance_s`, `timing_limit` (xem bên dưới) và:
+`temporal_report.json` có `thresholds` (ngưỡng đứng hình đã dùng, `freeze_threshold`) và `takes`, mỗi take gồm `take_id`, `reference_camera_id`, `tolerance_s`, `timing_limit` (xem bên dưới) và:
 
 - `cameras`: `frames` (số frame), `matched_frames` và `matched_ratio` (số và tỷ lệ frame có đối ứng; với camera tham chiếu là frame ghép được với ít nhất một camera), `coverage` (`start_s`, `end_s` của frame có PTS), `delta_s` (`first`, `last`, `median`, `max_abs` theo thứ tự thời gian; `null` với camera tham chiếu hoặc khi không ghép được frame nào), `capture_delta_s` (cùng dạng, tính trên `capture_delta_s` của các cặp đã ghép) và `capture_limit` (lý do cột này trống ở một phần hoặc toàn bộ; `null` nếu không có giới hạn).
 - `findings`: mỗi phát hiện có `camera_id`, `type`, `severity`, khoảng `start_s`–`end_s` và `value` (giá trị ước lượng, `null` nếu không có). Các `type` mức `error` (`freeze`, mức `suspicion`, được mô tả bên dưới):
