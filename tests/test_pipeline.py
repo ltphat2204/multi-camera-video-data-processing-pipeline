@@ -319,3 +319,31 @@ def test_malformed_version_and_missing_tools_are_refused_before_decoding(release
     assert_refused(release_repo, run_pipeline(release_repo, "1.0", config), "MAJOR.MINOR.PATCH")
     env = {**os.environ, "PATH": str(tmp_path)}
     assert_refused(release_repo, run_pipeline(release_repo, "1.0.0", config, env=env), "ffprobe")
+
+
+@pytest.mark.parametrize(
+    "name, inventory",
+    [("24", "data/inventory_24.csv"), ("faults", "data/pipeline_faults/inventory.csv")],
+)
+def test_larger_and_fault_runs_use_their_own_inventory(release_repo, name, inventory):
+    """The inventory of the 9 samples is there, but must not be used instead."""
+    (release_repo / "data/inventory.csv").write_text("not used")
+
+    result = run_pipeline(release_repo, "1.0.0", f"configs/pipeline_{name}.yaml")
+
+    assert result.returncode == 1
+    assert f"Cannot read inventory {inventory}" in result.stderr
+
+
+def test_larger_run_accepts_only_its_24_samples(release_repo):
+    (release_repo / "data/inventory.csv").rename(release_repo / "data/inventory_24.csv")
+
+    result = run_pipeline(release_repo, "1.0.0", "configs/pipeline_24.yaml")
+
+    assert result.returncode == 1
+    missing = result.stderr.strip().rpartition("missing ")[2].split(", ")
+    takes = {}
+    for sample in missing:
+        takes.setdefault(sample.split("/")[0], []).append(sample.split("/")[1])
+    assert len(takes) == 6
+    assert set(map(tuple, takes.values())) == {("cam01", "cam02", "cam03", "cam04")}

@@ -12,7 +12,12 @@ Pipeline không lập inventory: lập lại mỗi lần chạy sẽ che mất f
 
 ## Cấu hình
 
-[`configs/pipeline.yaml`](../../configs/pipeline.yaml) dành cho 9 mẫu của tập con hiện có. Đường dẫn tính từ thư mục chạy lệnh.
+[`configs/pipeline.yaml`](../../configs/pipeline.yaml) dành cho 9 mẫu của tập con hiện có. Hai cấu hình khác, mỗi cấu hình có inventory và thư mục kết quả riêng:
+
+- [`configs/pipeline_24.yaml`](../../configs/pipeline_24.yaml): [tập 24 mẫu](../../data/README.md#tập-24-mẫu).
+- [`configs/pipeline_faults.yaml`](../../configs/pipeline_faults.yaml): [tập lỗi](../../data/README.md#tập-lỗi-của-pipeline).
+
+Đường dẫn tính từ thư mục chạy lệnh.
 
 | Khóa | Ý nghĩa |
 | --- | --- |
