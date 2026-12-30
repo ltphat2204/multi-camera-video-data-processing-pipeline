@@ -118,6 +118,7 @@ uv run pytest
 - [QA thời gian](docs/technicals/temporal.md): quy tắc ghép camera, loại phát hiện, timesync, đứng hình, giới hạn.
 - [QA hình ảnh](docs/technicals/visual.md): điểm từng frame, phát hiện phơi sáng, mờ và che khuất, kết luận từng camera, contact sheet của phát hiện.
 - [Bản phát hành](docs/technicals/release.md): cấu trúc, điều kiện đóng gói, kiểm tra, quy tắc tăng phiên bản, giới hạn.
+- [Hợp đồng bàn giao](docs/technicals/handoff.md): các trường mà project khác cần, QA status, thời gian, chương trình đọc mẫu.
 - [Thử bản phát hành qua S3](docs/technicals/s3.md): chạy server trên máy, các bước kiểm tra, giới hạn.
 - [So sánh CSV và Parquet](docs/technicals/storage_benchmark.md): cách đo, cách đọc kết quả, giới hạn.
 - [Tập đối chứng và đánh giá](docs/technicals/evaluation.md): cách tạo lỗi, nhãn, quy trình chọn ngưỡng.
